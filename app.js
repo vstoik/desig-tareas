@@ -31,7 +31,12 @@ function alTocar(selector, accion) {
   app.querySelectorAll(selector).forEach(el => {
     el.onclick = async () => {
       el.disabled = true;
-      await accion(el.dataset.id, el);
+      try {
+        await accion(el.dataset.id, el);
+      } catch (error) {
+        console.error(error);
+        alert('No se pudo completar. Revisá la conexión y probá de nuevo.');
+      }
       el.disabled = false;
     };
   });
@@ -293,5 +298,10 @@ async function formulario(tipo, id) {
     await mostrar();
   };
 }
+
+// Al volver a la app, trae los cambios de los otros celus (sin pisar formularios).
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !app.querySelector('form')) mostrar();
+});
 
 ir(inicio);

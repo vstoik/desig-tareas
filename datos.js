@@ -1,7 +1,9 @@
-// Todo lo que lee o guarda datos vive acá. Para usar un servidor,
-// reemplazá el interior de estas funciones por llamadas fetch().
+// Todo lo que lee o guarda datos vive acá (en Supabase).
 const Datos = (() => {
-  const CLAVE = 'tareasCasa.v2';
+  // ▼▼▼ COMPLETÁ ESTOS DOS DATOS (Supabase > Project Settings > API Keys) ▼▼▼
+  const URL_PROYECTO = 'https://TU-PROYECTO.supabase.co';
+  const CLAVE_PUBLICA = 'sb_publishable_TU_CLAVE'; // nunca pongas la "secret"
+  // ▲▲▲
 
   // ---------- Fechas (hora local) ----------
   const aTexto = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()]
@@ -37,14 +39,55 @@ const Datos = (() => {
     };
   }
 
-  function leer() {
-    const texto = localStorage.getItem(CLAVE);
-    if (texto) return JSON.parse(texto);
-    const d = inventar();
-    escribir(d);
-    return d;
+  // ---------- Conexión ----------
+  // El código de la familia llega en la dirección del QR (#familia=...)
+  // y queda recordado en el celu.
+  function codigo() {
+    const delLink = new URLSearchParams(location.hash.slice(1)).get('familia');
+    try {
+      if (delLink) localStorage.setItem('familia', delLink);
+      return delLink || localStorage.getItem('familia') || '';
+    } catch { return delLink || ''; }
   }
-  const escribir = d => localStorage.setItem(CLAVE, JSON.stringify(d));
+
+  async function llamar(funcion, parametros = {}) {
+    const r = await fetch(`${URL_PROYECTO}/rest/v1/rpc/${funcion}`, {
+      method: 'POST',
+      headers: { apikey: CLAVE_PUBLICA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_codigo: codigo(), ...parametros })
+    });
+    if (!r.ok) throw new Error(`Supabase ${r.status}: ${await r.text()}`);
+    return r.json();
+  }
+
+  async function traer() {
+    const fila = await llamar('leer');
+    if (!fila) throw new Error('Código de familia incorrecto: entrá con el QR.');
+    if (!fila.datos.personas) fila.datos = inventar(); // primera vez
+    return fila;
+  }
+
+  // Si varias partes de la pantalla piden datos a la vez, se baja una sola vez.
+  let pedido = null;
+  async function leer() {
+    pedido ||= traer().finally(() => { pedido = null; });
+    return (await pedido).datos;
+  }
+
+  // Lee, cambia y guarda. Si otro celu guardó en el medio, vuelve a intentar.
+  async function modificar(cambio) {
+    for (let intento = 0; intento < 5; intento++) {
+      const { datos, version } = await traer();
+      const antes = JSON.stringify(datos);
+      await cambio(datos);
+      if (version > 0 && JSON.stringify(datos) === antes) return;
+      if (await llamar('guardar', { p_datos: datos, p_version: version })) {
+        pedido = null;
+        return;
+      }
+    }
+    throw new Error('No se pudo guardar. Probá de nuevo.');
+  }
 
   // Un día de descanso por persona y semana, en días distintos mientras alcancen.
   function sortearDescansos(d, fecha) {
@@ -112,8 +155,8 @@ const Datos = (() => {
 
   // Se puede llamar las veces que haga falta: nadie pierde una tarea que
   // todavía puede hacer. Solo se reparte lo nuevo o lo que quedó sin dueño.
-  async function repartirHoy() {
-    const d = leer();
+  const repartirHoy = () => modificar(repartir);
+  async function repartir(d) {
     const fecha = hoy();
     sortearDescansos(d, fecha);
     d.asignaciones = d.asignaciones.filter(a => {
@@ -125,70 +168,70 @@ const Datos = (() => {
     const nuevas = await repartirTareas({ ...d, fecha });
     nuevas.forEach(n => d.asignaciones.push(
       { id: nuevoId(), ...n, fecha, estado: 'pendiente' }));
-    escribir(d);
   }
 
   return {
     hoy,
     sumar,
     repartirHoy,
-    // En la versión final el PIN se valida en el servidor, nunca en el navegador.
-    async validarPin(pin) { return pin === '1234'; },
+    // El PIN se compara en el servidor.
+    async validarPin(pin) { return llamar('validar_pin', { p_pin: pin }); },
     // Lo que puede ver un hijo: sin capacidades.
     async nombres(rol) {
-      return leer().personas.filter(p => p.rol === rol)
+      return (await leer()).personas.filter(p => p.rol === rol)
         .map(({ id, apodo }) => ({ id, apodo }));
     },
-    async personas() { return leer().personas; },
-    async tareas() { return leer().tareas; },
-    async asignaciones() { return leer().asignaciones; },
+    async personas() { return (await leer()).personas; },
+    async tareas() { return (await leer()).tareas; },
+    async asignaciones() { return (await leer()).asignaciones; },
     async descansa(personaId, fecha = hoy()) {
-      return leer().descansos.some(x => x.personaId === personaId && x.fecha === fecha);
+      return (await leer()).descansos.some(x => x.personaId === personaId && x.fecha === fecha);
     },
     async guardarPresentes(ausentes) {
-      const d = leer();
-      d.personas.forEach(p => { p.presente = !ausentes.includes(p.id); });
-      escribir(d);
+      await modificar(d => {
+        d.personas.forEach(p => { p.presente = !ausentes.includes(p.id); });
+      });
     },
     async cambiarEstado(id, estado) {
-      const d = leer();
-      const a = d.asignaciones.find(x => x.id === id);
-      if (!a) return;
-      a.estado = estado;
-      if (estado === 'rechazada' && a.fecha < hoy()) {
-        // El original queda en el historial y se crea uno para rehacer hoy.
-        d.asignaciones = d.asignaciones.filter(x =>
-          !(x.tareaId === a.tareaId && x.fecha === hoy() && x.estado === 'pendiente'));
-        d.asignaciones.push({ ...a, id: nuevoId(), fecha: hoy() });
-      }
-      if (estado === 'aprobada') {
-        const t = d.tareas.find(x => x.id === a.tareaId);
-        if (t && (!t.ultimaVezHecha || a.fecha > t.ultimaVezHecha)) t.ultimaVezHecha = a.fecha;
-      }
-      escribir(d);
+      await modificar(d => {
+        const a = d.asignaciones.find(x => x.id === id);
+        if (!a) return;
+        a.estado = estado;
+        if (estado === 'rechazada' && a.fecha < hoy()) {
+          // El original queda en el historial y se crea uno para rehacer hoy.
+          d.asignaciones = d.asignaciones.filter(x =>
+            !(x.tareaId === a.tareaId && x.fecha === hoy() && x.estado === 'pendiente'));
+          d.asignaciones.push({ ...a, id: nuevoId(), estado, fecha: hoy() });
+        }
+        if (estado === 'aprobada') {
+          const t = d.tareas.find(x => x.id === a.tareaId);
+          if (t && (!t.ultimaVezHecha || a.fecha > t.ultimaVezHecha)) t.ultimaVezHecha = a.fecha;
+        }
+      });
     },
     // tipo: 'personas' o 'tareas'. Sin id, crea uno nuevo.
     async guardar(tipo, item) {
-      const d = leer();
-      const existente = d[tipo].find(x => x.id === item.id);
-      if (existente) Object.assign(existente, item);
-      else d[tipo].push({
-        ...(tipo === 'tareas' ? { ultimaVezHecha: null } : {}),
-        ...item,
-        id: nuevoId()
+      const idNuevo = nuevoId();
+      await modificar(async d => {
+        const existente = d[tipo].find(x => x.id === item.id);
+        if (existente) Object.assign(existente, item);
+        else d[tipo].push({
+          ...(tipo === 'tareas' ? { ultimaVezHecha: null } : {}),
+          ...item,
+          id: idNuevo
+        });
+        await repartir(d);
       });
-      escribir(d);
-      await repartirHoy();
     },
     // Borra también su historial.
     async borrar(tipo, id) {
-      const d = leer();
       const clave = tipo === 'personas' ? 'personaId' : 'tareaId';
-      d[tipo] = d[tipo].filter(x => x.id !== id);
-      d.asignaciones = d.asignaciones.filter(a => a[clave] !== id);
-      if (tipo === 'personas') d.descansos = d.descansos.filter(x => x.personaId !== id);
-      escribir(d);
-      await repartirHoy();
+      await modificar(async d => {
+        d[tipo] = d[tipo].filter(x => x.id !== id);
+        d.asignaciones = d.asignaciones.filter(a => a[clave] !== id);
+        if (tipo === 'personas') d.descansos = d.descansos.filter(x => x.personaId !== id);
+        await repartir(d);
+      });
     }
   };
 })();
