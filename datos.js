@@ -2,7 +2,7 @@
 const Datos = (() => {
   // ▼▼▼ COMPLETÁ ESTOS DOS DATOS (Supabase > Project Settings > API Keys) ▼▼▼
   const URL_PROYECTO = 'https://TU-PROYECTO.supabase.co';
-  const CLAVE_PUBLICA = 'sb_publishable_TU_CLAVE'; // nunca pongas la "secret"
+  const CLAVE_PUBLICA = 'sb_publishable_8YUh1ymTiHCXQLOoNEZdUw__4ld1zx-'; // nunca pongas la "secret"
   // ▲▲▲
 
   // ---------- Fechas (hora local) ----------
