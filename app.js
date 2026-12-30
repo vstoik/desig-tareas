@@ -1,0 +1,297 @@
+// Solo pantallas. Los datos se piden siempre a Datos (datos.js).
+const app = document.getElementById('app');
+const botonVolver = document.getElementById('volver');
+const historial = [];
+let adultoElegido = null;
+let pestana = 'mias';
+
+const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const orden = { alta: 0, media: 1, baja: 2 };
+const nombreEstado = {
+  pendiente: '⬜ Sin hacer', por_aprobar: '⏳ Esperando aprobación',
+  aprobada: '✅ Aprobada', rechazada: '❌ Rechazada'
+};
+
+// ---------- Navegación ----------
+async function mostrar() {
+  botonVolver.hidden = historial.length < 2;
+  try {
+    await historial[historial.length - 1]();
+  } catch (error) {
+    console.error(error);
+    app.innerHTML = '<p class="error">No pudimos cargar los datos. Recargá la página.</p>';
+  }
+}
+function ir(pantalla) { historial.push(pantalla); window.scrollTo(0, 0); return mostrar(); }
+function reemplazar(pantalla) { historial.pop(); return ir(pantalla); }
+botonVolver.onclick = () => { historial.pop(); mostrar(); };
+
+function dibujar(html) { app.innerHTML = html; }
+function alTocar(selector, accion) {
+  app.querySelectorAll(selector).forEach(el => {
+    el.onclick = async () => {
+      el.disabled = true;
+      await accion(el.dataset.id, el);
+      el.disabled = false;
+    };
+  });
+}
+const botonGrande = (id, texto, clase = '') =>
+  `<button class="grande ${clase}" data-id="${esc(id)}">${esc(texto)}</button>`;
+
+// ---------- Inicio e hijos ----------
+function inicio() {
+  dibujar(`<h1>¿Quién sos?</h1>
+    ${botonGrande('hijo', '🧒 Hijo/a', 'principal')}
+    ${botonGrande('adulto', '🧑 Mamá/Papá')}`);
+  alTocar('.grande', rol => ir(rol === 'hijo' ? elegirHijo : pedirPin));
+}
+
+async function elegirHijo() {
+  const hijos = await Datos.nombres('hijo');
+  dibujar(`<h1>Elegí tu nombre</h1>${hijos.map(h => botonGrande(h.id, h.apodo)).join('')}`);
+  alTocar('.grande', id => ir(() => misTareas(id)));
+}
+
+async function listaDeHoy(personaId) {
+  const descansa = await Datos.descansa(personaId);
+  const aviso = descansa ? '<h2>😴 Hoy descansás. ¡Disfrutalo!</h2>' : '';
+  const [tareas, asignaciones] = await Promise.all([Datos.tareas(), Datos.asignaciones()]);
+  const mias = asignaciones
+    .filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
+      (!descansa || a.estado === 'rechazada'))
+    .map(a => ({ ...a, tarea: tareas.find(t => t.id === a.tareaId) }))
+    .sort((a, b) => orden[a.tarea.prioridad] - orden[b.tarea.prioridad]);
+  if (!mias.length) return aviso || '<p>Hoy no tenés tareas. 🎉</p>';
+  return aviso + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
+    <h3>${esc(a.tarea.nombre)}</h3>
+    <p>Prioridad ${a.tarea.prioridad}</p>
+    <p>${nombreEstado[a.estado]}</p>
+    ${['pendiente', 'rechazada'].includes(a.estado)
+      ? `<button class="principal hecha" data-id="${a.id}">Ya la hice</button>` : ''}
+  </article>`).join('');
+}
+
+function activarHechas() {
+  alTocar('.hecha', async id => {
+    await Datos.cambiarEstado(id, 'por_aprobar');
+    await mostrar();
+  });
+}
+
+async function misTareas(personaId) {
+  await Datos.repartirHoy();
+  const yo = (await Datos.nombres('hijo')).find(h => h.id === personaId);
+  dibujar(`<h1>Hola, ${esc(yo.apodo)}</h1>${await listaDeHoy(personaId)}`);
+  activarHechas();
+}
+
+// ---------- Ingreso de Mamá/Papá ----------
+function pedirPin() {
+  dibujar(`<h1>Poné el PIN</h1>
+    <form><label>PIN
+      <input name="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required>
+    </label>
+    <p class="error" role="alert"></p>
+    <button class="grande principal">Entrar</button></form>`);
+  app.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    if (await Datos.validarPin(e.target.pin.value)) return reemplazar(faltaAlguien);
+    app.querySelector('.error').textContent = 'PIN incorrecto. Probá de nuevo.';
+    e.target.reset();
+  };
+}
+
+function faltaAlguien() {
+  dibujar(`<h1>¿Falta alguien en casa?</h1>
+    ${botonGrande('no', 'No, estamos todos', 'principal')}
+    ${botonGrande('si', 'Sí, falta alguien')}`);
+  alTocar('.grande', async respuesta => {
+    if (respuesta === 'si') return ir(quienesFaltan);
+    await entrarAlPanel([]);
+  });
+}
+
+async function quienesFaltan() {
+  const personas = await Datos.personas();
+  dibujar(`<h1>¿Quiénes faltan?</h1><form>
+    ${personas.map(p => `<label class="tarjeta"><input type="checkbox" value="${p.id}"
+      ${p.presente ? '' : 'checked'}>${esc(p.apodo)}</label>`).join('')}
+    <button class="grande principal">Listo</button></form>`);
+  app.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const ausentes = [...app.querySelectorAll('input:checked')].map(i => i.value);
+    historial.pop(); // saca esta pantalla
+    await entrarAlPanel(ausentes);
+  };
+}
+
+async function entrarAlPanel(ausentes) {
+  await Datos.guardarPresentes(ausentes);
+  await Datos.repartirHoy();
+  await reemplazar(panel);
+}
+
+// ---------- Panel ----------
+async function panel() {
+  const secciones = {
+    mias: ['Mis tareas', verMias], aprobar: ['Aprobar', verAprobar],
+    resumen: ['Resumen', verResumen], editar: ['Editar', verEditar]
+  };
+  const [personas, tareas, asignaciones] =
+    await Promise.all([Datos.personas(), Datos.tareas(), Datos.asignaciones()]);
+  const datos = { personas, tareas, asignaciones };
+  const sinAsignar = asignaciones.filter(a => !a.personaId && a.fecha === Datos.hoy());
+
+  dibujar(`<h1>Panel</h1>
+    <nav class="pestanas">${Object.entries(secciones).map(([k, [texto]]) =>
+      `<button class="pestana ${k === pestana ? 'activo' : ''}" data-id="${k}">${texto}</button>`
+    ).join('')}</nav>
+    ${sinAsignar.length ? `<div class="tarjeta alta"><h3>Sin asignar hoy</h3>
+      ${sinAsignar.map(a => `<p>${esc(tareas.find(t => t.id === a.tareaId).nombre)}</p>`).join('')}
+    </div>` : ''}
+    <section id="seccion"></section>
+    <h2>Reparto de hoy</h2>
+    <p>Solo cambia lo que quedó sin alguien que pueda hacerlo.</p>
+    <button id="repartir" class="grande">🔄 Repartir de nuevo</button>`);
+
+  await secciones[pestana][1](datos, document.getElementById('seccion'));
+  alTocar('.pestana', id => { pestana = id; return mostrar(); });
+  alTocar('#repartir', async () => { await Datos.repartirHoy(); await mostrar(); });
+  activarHechas();
+}
+
+async function verMias({ personas }, caja) {
+  const adultos = personas.filter(p => p.rol === 'adulto');
+  if (!adultos.some(p => p.id === adultoElegido)) adultoElegido = adultos[0]?.id;
+  caja.innerHTML = `<h2>¿Quién está mirando?</h2>
+    <div class="fila">${adultos.map(p => `<button class="adulto ${p.id === adultoElegido ? 'activo' : ''}"
+      data-id="${p.id}">${esc(p.apodo)}</button>`).join('')}</div>
+    <h2>Tareas de hoy</h2>${adultoElegido ? await listaDeHoy(adultoElegido) : ''}`;
+  alTocar('.adulto', id => { adultoElegido = id; return mostrar(); });
+}
+
+function verAprobar({ personas, tareas, asignaciones }, caja) {
+  const lista = asignaciones.filter(a => a.estado === 'por_aprobar');
+  caja.innerHTML = '<h2>Para aprobar</h2>' + (lista.map(a => {
+    const t = tareas.find(x => x.id === a.tareaId);
+    const p = personas.find(x => x.id === a.personaId);
+    return `<article class="tarjeta ${t.prioridad}"><h3>${esc(t.nombre)}</h3>
+      <p>${esc(p.apodo)}, ${a.fecha === Datos.hoy() ? 'hoy' : a.fecha.split('-').reverse().join('/')}</p>
+      <div class="fila"><button class="ok" data-id="${a.id}">Aprobar</button>
+      <button class="no" data-id="${a.id}">Rechazar</button></div></article>`;
+  }).join('') || '<p>No hay nada para aprobar.</p>');
+  alTocar('.ok', async id => { await Datos.cambiarEstado(id, 'aprobada'); await mostrar(); });
+  alTocar('.no', async id => { await Datos.cambiarEstado(id, 'rechazada'); await mostrar(); });
+}
+
+async function verResumen({ personas, tareas, asignaciones }, caja) {
+  const hoy = Datos.hoy();
+  const desde = Datos.sumar(hoy, -6);
+  const tarjetas = await Promise.all(personas.map(async p => {
+    const suyas = asignaciones.filter(a => a.personaId === p.id);
+    const dias = await Promise.all([['Ayer', Datos.sumar(hoy, -1)], ['Hoy', hoy]]
+      .map(async ([titulo, fecha]) => {
+        const lineas = suyas.filter(a => a.fecha === fecha).map(a =>
+          `<p>${esc(tareas.find(t => t.id === a.tareaId).nombre)}: ${nombreEstado[a.estado]}</p>`);
+        const vacio = await Datos.descansa(p.id, fecha) ? '😴 Descanso' : 'Sin tareas';
+        return `<p><strong>${titulo}</strong></p>${lineas.join('') || `<p>${vacio}</p>`}`;
+      }));
+    const semana = suyas.filter(a => a.fecha >= desde && a.fecha <= hoy);
+    const hechas = semana.filter(a => a.estado === 'aprobada');
+    const puntos = hechas.reduce((s, a) => s + tareas.find(t => t.id === a.tareaId).esfuerzo, 0);
+    return `<article class="tarjeta"><h3>${esc(p.apodo)}${p.presente ? '' : ' (no está)'}</h3>
+      ${dias.join('')}
+      <p><strong>Últimos 7 días:</strong> ${hechas.length} de ${semana.length} aprobadas,
+      ${puntos} puntos de esfuerzo</p></article>`;
+  }));
+  caja.innerHTML = '<h2>Cómo viene cada uno</h2>' + tarjetas.join('');
+}
+
+function verEditar({ personas, tareas }, caja) {
+  const bloque = (tipo, titulo, lista, campo) => `<h2>${titulo}</h2>
+    <button class="grande principal editar" data-tipo="${tipo}" data-id="">+ Agregar</button>
+    ${lista.map(x => `<button class="grande editar" data-tipo="${tipo}" data-id="${x.id}">
+      ✏️ ${esc(x[campo])}${tipo === 'tareas' ? `<br><small>${textoFrecuencia(x.frecuenciaDias)}${
+        x.frecuenciaDias === 0 && x.ultimaVezHecha ? ' · ya hecha' : ''}</small>` : ''}</button>`).join('')}`;
+  caja.innerHTML = bloque('personas', 'Personas', personas, 'apodo') +
+    bloque('tareas', 'Tareas', tareas, 'nombre');
+  alTocar('.editar', (id, el) => ir(() => formulario(el.dataset.tipo, id)));
+}
+
+// ---------- Alta y edición ----------
+const niveles = [1, 2, 3, 4, 5];
+const campos = {
+  personas: [
+    ['apodo', 'Apodo', 'text'], ['rol', 'Rol', ['hijo', 'adulto']],
+    ['sexo', 'Sexo', ['mujer', 'varon']], ['capacidad', 'Capacidad (1 a 5)', niveles],
+    ['presente', 'Está en casa', 'checkbox']
+  ],
+  tareas: [
+    ['nombre', 'Nombre', 'text'], ['prioridad', 'Prioridad', ['alta', 'media', 'baja']],
+    ['esfuerzo', 'Esfuerzo (1 a 3)', [1, 2, 3]],
+    ['capacidadMinima', 'Capacidad mínima (1 a 5)', niveles],
+    ['quienPuede', 'Quién puede', ['todos', 'varones', 'mujeres']],
+    ['soloAdultos', 'Solo adultos', 'checkbox'],
+    ['frecuenciaDias', '¿Cada cuánto se hace?', 'frecuencia']
+  ]
+};
+const frecuencias = {
+  0: 'Una sola vez', 1: 'Todos los días', 2: 'Cada 2 días', 3: 'Cada 3 días',
+  7: 'Una vez por semana', 15: 'Cada 15 días', 30: 'Una vez por mes'
+};
+const textoFrecuencia = n => frecuencias[n] || `Cada ${n} días`;
+const numericos = ['capacidad', 'esfuerzo', 'capacidadMinima', 'frecuenciaDias'];
+
+async function formulario(tipo, id) {
+  const item = (await Datos[tipo]()).find(x => x.id === id) ||
+    { presente: true, frecuenciaDias: 1 };
+  const campo = ([clave, texto, clase]) => {
+    const valor = item[clave] ?? '';
+    if (clase === 'frecuencia') {
+      const opciones = [...new Set([...Object.keys(frecuencias).map(Number), Number(valor)])]
+        .sort((a, b) => a - b);
+      return `<label>${texto}<select name="${clave}">
+        ${opciones.map(n => `<option value="${n}" ${n === Number(valor) ? 'selected' : ''}>${textoFrecuencia(n)}</option>`).join('')}
+        </select></label>`;
+    }
+    if (Array.isArray(clase)) return `<label>${texto}<select name="${clave}">
+      ${clase.map(o => `<option ${String(o) === String(valor) ? 'selected' : ''}>${o}</option>`).join('')}
+      </select></label>`;
+    if (clase === 'checkbox') return `<label><input type="checkbox" name="${clave}"
+      ${valor ? 'checked' : ''}>${texto}</label>`;
+    return `<label>${texto}<input type="${clase}" name="${clave}" value="${esc(valor)}"
+      ${clase === 'number' ? 'min="0" step="1"' : 'maxlength="40"'} required></label>`;
+  };
+  dibujar(`<h1>${id ? 'Editar' : 'Agregar'} ${tipo === 'personas' ? 'persona' : 'tarea'}</h1>
+    <form>${campos[tipo].map(campo).join('')}
+    <button class="grande principal">Guardar</button></form>
+    ${id ? '<button type="button" class="grande no" id="borrar">🗑️ Borrar</button>' : ''}`);
+  let confirmado = false;
+  alTocar('#borrar', async (_, boton) => {
+    if (!confirmado) {
+      confirmado = true;
+      boton.textContent = '¿Seguro? Se borra también su historial. Tocá de nuevo';
+      return;
+    }
+    await Datos.borrar(tipo, id);
+    historial.pop();
+    await mostrar();
+  });
+  app.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const nuevo = { id };
+    campos[tipo].forEach(([clave, , clase]) => {
+      const el = e.target.elements[clave];
+      nuevo[clave] = clase === 'checkbox' ? el.checked
+        : numericos.includes(clave) ? Number(el.value) : el.value.trim();
+    });
+    if (nuevo.apodo === '' || nuevo.nombre === '') return;
+    e.submitter.disabled = true;
+    await Datos.guardar(tipo, nuevo);
+    historial.pop();
+    await mostrar();
+  };
+}
+
+ir(inicio);
