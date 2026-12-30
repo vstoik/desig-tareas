@@ -9,7 +9,8 @@ const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const orden = { alta: 0, media: 1, baja: 2 };
 const nombreEstado = {
   pendiente: '⬜ Sin hacer', por_aprobar: '⏳ Esperando aprobación',
-  aprobada: '✅ Aprobada', rechazada: '❌ Rechazada'
+  aprobada: '✅ Aprobada', rechazada: '❌ Rechazada',
+  no_puedo: '✋ Avisó que no puede'
 };
 
 // ---------- Navegación ----------
@@ -134,7 +135,7 @@ async function listaDeHoy(personaId) {
   const [tareas, asignaciones] = await Promise.all([Datos.tareas(), Datos.asignaciones()]);
   const mias = asignaciones
     .filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-      (!descansa || a.estado === 'rechazada'))
+      (!descansa || ['rechazada', 'no_puedo'].includes(a.estado)))
     .map(a => ({ ...a, tarea: tareas.find(t => t.id === a.tareaId) }))
     .sort((a, b) => orden[a.tarea.prioridad] - orden[b.tarea.prioridad]);
   if (!mias.length) return aviso || '<p>Hoy no tenés tareas. 🎉</p>';
@@ -145,15 +146,41 @@ async function listaDeHoy(personaId) {
     <h3>${esc(a.tarea.nombre)}</h3>
     <p><span class="chip">Prioridad ${a.tarea.prioridad}</span> ${nombreEstado[a.estado]}</p>
     ${['pendiente', 'rechazada'].includes(a.estado)
-      ? `<button class="principal hecha" data-id="${a.id}">Ya la hice</button>` : ''}
+      ? `<button class="principal hecha" data-id="${a.id}">Ya la hice</button>
+        ${a.respuesta === 'no' ? '<p class="error">No aceptaron tu pedido: te sigue tocando.</p>'
+          : `<button class="no nopuedo" data-id="${a.id}">No puedo</button>`}` : ''}
   </article>`).join('');
 }
 
 function activarHechas() {
+  alTocar('.nopuedo', id => ir(() => pedirMotivo(id)));
   alTocar('.hecha', async id => {
     await Datos.cambiarEstado(id, 'por_aprobar');
     await mostrar();
   });
+}
+
+function pedirMotivo(id) {
+  dibujar(`<h1>¿Por qué no podés?</h1>
+    <form><label>Contá el motivo<input name="motivo" maxlength="140" autocomplete="off" required></label>
+    <p class="error" role="alert"></p>
+    <button class="grande no">Enviar pedido</button></form>`);
+  app.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const motivo = e.target.motivo.value.trim();
+    const aviso = app.querySelector('.error');
+    if (!motivo) { aviso.textContent = 'Escribí el motivo.'; return; }
+    e.submitter.disabled = true;
+    try {
+      await Datos.noPuedo(id, motivo);
+      historial.pop();
+      await mostrar();
+    } catch (error) {
+      console.error(error);
+      aviso.textContent = 'No se pudo enviar. Revisá la conexión y probá de nuevo.';
+      e.submitter.disabled = false;
+    }
+  };
 }
 
 async function misTareas(personaId) {
@@ -264,16 +291,26 @@ async function verHoy({ personas, tareas, asignaciones }, caja) {
 
 function verAprobar({ personas, tareas, asignaciones }, caja) {
   const lista = asignaciones.filter(a => a.estado === 'por_aprobar');
-  caja.innerHTML = '<h2>Para aprobar</h2>' + (lista.map(a => {
+  const pedidos = asignaciones.filter(a => a.estado === 'no_puedo').map(a => {
+    const t = tareas.find(x => x.id === a.tareaId);
+    const p = personas.find(x => x.id === a.personaId);
+    return `<article class="tarjeta ${t.prioridad}"><h3>${esc(t.nombre)}</h3>
+      <p>${esc(p.apodo)} no puede: “${esc(a.motivo)}”</p>
+      <div class="fila"><button class="ok aceptar" data-id="${a.id}">Pasar a otra persona</button>
+      <button class="no negar" data-id="${a.id}">No aceptar</button></div></article>`;
+  }).join('');
+  caja.innerHTML = (pedidos ? '<h2>No pueden</h2>' + pedidos : '') + '<h2>Para aprobar</h2>' + (lista.map(a => {
     const t = tareas.find(x => x.id === a.tareaId);
     const p = personas.find(x => x.id === a.personaId);
     return `<article class="tarjeta ${t.prioridad}"><h3>${esc(t.nombre)}</h3>
       <p>${esc(p.apodo)}, ${a.fecha === Datos.hoy() ? 'hoy' : a.fecha.split('-').reverse().join('/')}</p>
-      <div class="fila"><button class="ok" data-id="${a.id}">Aprobar</button>
-      <button class="no" data-id="${a.id}">Rechazar</button></div></article>`;
+      <div class="fila"><button class="ok aprobar" data-id="${a.id}">Aprobar</button>
+      <button class="no rechazar" data-id="${a.id}">Rechazar</button></div></article>`;
   }).join('') || '<p>No hay nada para aprobar.</p>');
-  alTocar('.ok', async id => { await Datos.cambiarEstado(id, 'aprobada'); await mostrar(); });
-  alTocar('.no', async id => { await Datos.cambiarEstado(id, 'rechazada'); await mostrar(); });
+  alTocar('.aceptar', async id => { await Datos.responderNoPuedo(id, true); await mostrar(); });
+  alTocar('.negar', async id => { await Datos.responderNoPuedo(id, false); await mostrar(); });
+  alTocar('.aprobar', async id => { await Datos.cambiarEstado(id, 'aprobada'); await mostrar(); });
+  alTocar('.rechazar', async id => { await Datos.cambiarEstado(id, 'rechazada'); await mostrar(); });
 }
 
 async function verResumen({ personas, tareas, asignaciones }, caja) {
