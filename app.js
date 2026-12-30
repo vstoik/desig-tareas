@@ -19,7 +19,9 @@ async function mostrar() {
     await historial[historial.length - 1]();
   } catch (error) {
     console.error(error);
-    app.innerHTML = '<p class="error">No pudimos cargar los datos. Recargá la página.</p>';
+    const texto = error.message.startsWith('Código de familia')
+      ? error.message : 'No pudimos cargar los datos. Recargá la página.';
+    app.innerHTML = `<p class="tarjeta error">${esc(texto)}</p>`;
   }
 }
 function ir(pantalla) { historial.push(pantalla); window.scrollTo(0, 0); return mostrar(); }
@@ -311,16 +313,16 @@ const niveles = [1, 2, 3, 4, 5];
 const campos = {
   personas: [
     ['apodo', 'Apodo', 'text'], ['rol', 'Rol', ['hijo', 'adulto']],
-    ['sexo', 'Sexo', ['mujer', 'varon']], ['capacidad', 'Capacidad (1 a 5)', niveles],
-    ['presente', 'Está en casa', 'checkbox']
+    ['sexo', 'Sexo', ['mujer', 'varon']], ['capacidad', 'Capacidad (de 1 a 5: cuanto más alto, tareas más difíciles puede hacer)', niveles],
+    ['presente', 'Está en casa (si no está, no le tocan tareas)', 'checkbox']
   ],
   tareas: [
-    ['nombre', 'Nombre', 'text'], ['prioridad', 'Prioridad', ['alta', 'media', 'baja']],
-    ['esfuerzo', 'Esfuerzo (1 a 3)', [1, 2, 3]],
-    ['capacidadMinima', 'Capacidad mínima (1 a 5)', niveles],
-    ['quienPuede', 'Quién puede', ['todos', 'varones', 'mujeres']],
-    ['soloAdultos', 'Solo adultos', 'checkbox'],
-    ['frecuenciaDias', '¿Cada cuánto se hace?', 'frecuencia']
+    ['nombre', 'Nombre', 'text'], ['prioridad', 'Prioridad (qué tan urgente es: las altas se reparten primero)', ['alta', 'media', 'baja']],
+    ['esfuerzo', 'Esfuerzo (cuánto cansa: 1 liviana, 2 media, 3 pesada)', [1, 2, 3]],
+    ['capacidadMinima', 'Capacidad mínima (qué tan difícil es: solo le toca a quien tenga este número o más)', niveles],
+    ['quienPuede', 'Quién puede (a quiénes les puede tocar)', ['todos', 'varones', 'mujeres']],
+    ['soloAdultos', 'Solo adultos (nunca le toca a un hijo)', 'checkbox'],
+    ['frecuenciaDias', '¿Cada cuánto se hace? (cuándo vuelve a tocar después de aprobada)', 'frecuencia']
   ]
 };
 const frecuencias = {
