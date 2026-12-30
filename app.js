@@ -44,6 +44,74 @@ function alTocar(selector, accion) {
 const botonGrande = (id, texto, clase = '') =>
   `<button class="grande ${clase}" data-id="${esc(id)}">${esc(texto)}</button>`;
 
+const botonPersona = p =>
+  `<button class="grande persona" data-id="${esc(p.id)}"><span class="avatar" aria-hidden="true">${esc(p.apodo.charAt(0).toUpperCase())}</span>${esc(p.apodo)}</button>`;
+
+// ---------- Sorteo ----------
+let sorteando = false;
+// Recuerda en este celu qué tareas ya se sortearon hoy.
+function yaVistas(personaId) {
+  try {
+    const guardado = JSON.parse(localStorage.getItem(`sorteo-${personaId}`));
+    return guardado?.fecha === Datos.hoy() ? guardado.ids : [];
+  } catch { return []; }
+}
+function marcarVistas(personaId, ids) {
+  try {
+    localStorage.setItem(`sorteo-${personaId}`, JSON.stringify(
+      { fecha: Datos.hoy(), ids: [...yaVistas(personaId), ...ids] }));
+  } catch { /* sin memoria: se vuelve a mostrar la próxima vez */ }
+}
+
+function sortear(ganadoras, todas) {
+  const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const capa = document.createElement('div');
+  capa.className = 'sorteo';
+  capa.setAttribute('role', 'dialog');
+  capa.setAttribute('aria-modal', 'true');
+  capa.innerHTML = `<h2></h2><div class="bolillero"><span></span></div>
+    <button class="grande principal seguir"></button><button class="saltar">Saltar sorteo</button>`;
+  document.body.append(capa);
+  const [titulo, caja, seguir, saltar] = capa.children;
+  const texto = caja.firstElementChild;
+  const colores = ['#ffc93c', '#ff6b8b', '#4be0b0', '#fff'];
+  let i = 0, reloj;
+
+  return new Promise(listo => {
+    const cerrar = () => { clearTimeout(reloj); capa.remove(); listo(); };
+    const premiar = () => {
+      titulo.textContent = '¡Te tocó!';
+      texto.textContent = ganadoras[i];
+      caja.className = 'bolillero gano';
+      seguir.hidden = false;
+      seguir.textContent = i < ganadoras.length - 1 ? 'Sortear la siguiente' : 'Ver mis tareas';
+      seguir.focus();
+      for (let n = 0; n < 60; n++) {
+        const p = document.createElement('i');
+        p.className = 'papelito';
+        p.style.cssText = `left:${Math.random() * 100}%;background:${colores[n % 4]};animation-delay:${Math.random() * .6}s`;
+        capa.append(p);
+        setTimeout(() => p.remove(), 3000);
+      }
+    };
+    const girar = (paso = 0) => {
+      if (quieto || paso >= 24) return premiar();
+      texto.textContent = todas[(paso + i) % todas.length];
+      texto.replaceWith(texto); // reinicia la animación
+      reloj = setTimeout(() => girar(paso + 1), 60 + paso * paso * .6);
+    };
+    const empezar = () => {
+      titulo.textContent = 'Sorteando tu tarea…';
+      caja.className = 'bolillero girando';
+      seguir.hidden = true;
+      girar();
+    };
+    seguir.onclick = () => (++i < ganadoras.length ? empezar() : cerrar());
+    saltar.onclick = cerrar;
+    empezar();
+  });
+}
+
 // ---------- Inicio e hijos ----------
 function inicio() {
   dibujar(`<h1>¿Quién sos?</h1>
@@ -54,7 +122,7 @@ function inicio() {
 
 async function elegirHijo() {
   const hijos = await Datos.nombres('hijo');
-  dibujar(`<h1>Elegí tu nombre</h1>${hijos.map(h => botonGrande(h.id, h.apodo)).join('')}`);
+  dibujar(`<h1>Elegí tu nombre</h1>${hijos.map(botonPersona).join('')}`);
   alTocar('.grande', id => ir(() => misTareas(id)));
 }
 
@@ -68,10 +136,12 @@ async function listaDeHoy(personaId) {
     .map(a => ({ ...a, tarea: tareas.find(t => t.id === a.tareaId) }))
     .sort((a, b) => orden[a.tarea.prioridad] - orden[b.tarea.prioridad]);
   if (!mias.length) return aviso || '<p>Hoy no tenés tareas. 🎉</p>';
-  return aviso + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
+  const listas = mias.filter(a => ['por_aprobar', 'aprobada'].includes(a.estado)).length;
+  const avance = `<p>${listas} de ${mias.length} listas</p>
+    <div class="avance" aria-hidden="true"><i style="width:${listas / mias.length * 100}%"></i></div>`;
+  return aviso + avance + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
     <h3>${esc(a.tarea.nombre)}</h3>
-    <p>Prioridad ${a.tarea.prioridad}</p>
-    <p>${nombreEstado[a.estado]}</p>
+    <p><span class="chip">Prioridad ${a.tarea.prioridad}</span> ${nombreEstado[a.estado]}</p>
     ${['pendiente', 'rechazada'].includes(a.estado)
       ? `<button class="principal hecha" data-id="${a.id}">Ya la hice</button>` : ''}
   </article>`).join('');
@@ -89,6 +159,18 @@ async function misTareas(personaId) {
   const yo = (await Datos.nombres('hijo')).find(h => h.id === personaId);
   dibujar(`<h1>Hola, ${esc(yo.apodo)}</h1>${await listaDeHoy(personaId)}`);
   activarHechas();
+
+  if (sorteando) return;
+  const [tareas, asignaciones] = await Promise.all([Datos.tareas(), Datos.asignaciones()]);
+  const vistas = yaVistas(personaId);
+  const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
+    a.estado === 'pendiente' && !vistas.includes(a.id));
+  if (!nuevas.length || await Datos.descansa(personaId)) return;
+  const nombre = id => tareas.find(t => t.id === id).nombre;
+  sorteando = true;
+  await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
+  marcarVistas(personaId, nuevas.map(a => a.id));
+  sorteando = false;
 }
 
 // ---------- Ingreso de Mamá/Papá ----------
@@ -301,7 +383,7 @@ async function formulario(tipo, id) {
 
 // Al volver a la app, trae los cambios de los otros celus (sin pisar formularios).
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !app.querySelector('form')) mostrar();
+  if (!document.hidden && !sorteando && !app.querySelector('form')) mostrar();
 });
 
 ir(inicio);
