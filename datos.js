@@ -1,7 +1,7 @@
 // Todo lo que lee o guarda datos vive acá (en Supabase).
 const Datos = (() => {
   // ▼▼▼ COMPLETÁ ESTOS DOS DATOS (Supabase > Project Settings > API Keys) ▼▼▼
-  const URL_PROYECTO = 'https://TU-PROYECTO.supabase.co';
+  const URL_PROYECTO = 'https://ymuwhxrnuqzdwgsbtdjv.supabase.co';
   const CLAVE_PUBLICA = 'sb_publishable_8YUh1ymTiHCXQLOoNEZdUw__4ld1zx-'; // nunca pongas la "secret"
   // ▲▲▲
 
