@@ -116,7 +116,7 @@ const Datos = (() => {
     p.rol === 'hijo' && !t.soloAdultos; // los adultos solo administran
 
   // ---------- Reparto (más adelante esta decisión la toma una IA) ----------
-  async function repartirTareas({ tareas, personas, asignaciones, descansos, fecha }) {
+  async function repartirTareas({ tareas, personas, asignaciones, descansos, excusas = [], fecha }) {
     const peso = { alta: 0, media: 1, baja: 2 };
     const esfuerzo = id => tareas.find(t => t.id === id)?.esfuerzo || 0;
     const carga = {};
@@ -131,13 +131,15 @@ const Datos = (() => {
 
     const tocan = mezclar(tareas).filter(t => {
       if (asignaciones.some(a => a.tareaId === t.id &&
-        (a.fecha === fecha || a.estado === 'por_aprobar'))) return false;
+        (a.fecha === fecha || ['por_aprobar', 'no_puedo'].includes(a.estado)))) return false;
       if (!t.ultimaVezHecha) return true;
       return t.frecuenciaDias > 0 && dias(t.ultimaVezHecha, fecha) >= t.frecuenciaDias;
     }).sort((a, b) => peso[a.prioridad] - peso[b.prioridad] || b.esfuerzo - a.esfuerzo);
 
     return tocan.map(t => {
-      const posibles = personas.filter(p => puede(p, t, descansos, fecha));
+      // Quien avisó hoy que no puede con esta tarea no vuelve a recibirla.
+      const posibles = personas.filter(p => puede(p, t, descansos, fecha) &&
+        !excusas.some(x => x.tareaId === t.id && x.personaId === p.id && x.fecha === fecha));
       if (!posibles.length) return { tareaId: t.id, personaId: null }; // sin asignar
 
       const minima = Math.min(...posibles.map(p => carga[p.id]));
@@ -160,7 +162,7 @@ const Datos = (() => {
     const fecha = hoy();
     sortearDescansos(d, fecha);
     d.asignaciones = d.asignaciones.filter(a => {
-      if (a.fecha !== fecha || ['por_aprobar', 'aprobada'].includes(a.estado)) return true;
+      if (a.fecha !== fecha || ['por_aprobar', 'aprobada', 'no_puedo'].includes(a.estado)) return true;
       const p = d.personas.find(x => x.id === a.personaId);
       const t = d.tareas.find(x => x.id === a.tareaId);
       return p && t && puede(p, t, d.descansos, fecha, a.estado);
@@ -207,6 +209,29 @@ const Datos = (() => {
           const t = d.tareas.find(x => x.id === a.tareaId);
           if (t && (!t.ultimaVezHecha || a.fecha > t.ultimaVezHecha)) t.ultimaVezHecha = a.fecha;
         }
+      });
+    },
+    // El hijo avisa que no puede; queda esperando respuesta.
+    async noPuedo(id, motivo) {
+      await modificar(d => {
+        const a = d.asignaciones.find(x => x.id === id);
+        if (!a || !['pendiente', 'rechazada'].includes(a.estado)) return;
+        Object.assign(a, { estadoAntes: a.estado, estado: 'no_puedo', motivo, respuesta: null });
+      });
+    },
+    // Si se acepta, la tarea se le da hoy a otra persona.
+    async responderNoPuedo(id, aceptar) {
+      await modificar(async d => {
+        const a = d.asignaciones.find(x => x.id === id);
+        if (!a || a.estado !== 'no_puedo') return;
+        if (!aceptar) {
+          Object.assign(a, { estado: a.estadoAntes, respuesta: 'no', fecha: hoy() });
+          return;
+        }
+        d.excusas = (d.excusas || []).filter(x => x.fecha === hoy());
+        d.excusas.push({ tareaId: a.tareaId, personaId: a.personaId, fecha: hoy() });
+        d.asignaciones = d.asignaciones.filter(x => x.id !== id);
+        await repartir(d);
       });
     },
     // tipo: 'personas' o 'tareas'. Sin id, crea uno nuevo.
