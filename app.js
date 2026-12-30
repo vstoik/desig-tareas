@@ -2,8 +2,8 @@
 const app = document.getElementById('app');
 const botonVolver = document.getElementById('volver');
 const historial = [];
-let adultoElegido = null;
-let pestana = 'mias';
+let pestana = 'hoy';
+let personasAbiertas = false;
 
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const orden = { alta: 0, media: 1, baja: 2 };
@@ -202,7 +202,7 @@ function faltaAlguien() {
 }
 
 async function quienesFaltan() {
-  const personas = await Datos.personas();
+  const personas = (await Datos.personas()).filter(p => p.rol === 'hijo');
   dibujar(`<h1>¿Quiénes faltan?</h1><form>
     ${personas.map(p => `<label class="tarjeta"><input type="checkbox" value="${p.id}"
       ${p.presente ? '' : 'checked'}>${esc(p.apodo)}</label>`).join('')}
@@ -224,40 +224,42 @@ async function entrarAlPanel(ausentes) {
 // ---------- Panel ----------
 async function panel() {
   const secciones = {
-    mias: ['Mis tareas', verMias], aprobar: ['Aprobar', verAprobar],
-    resumen: ['Resumen', verResumen], editar: ['Editar', verEditar]
+    hoy: ['Hoy', verHoy], aprobar: ['Aprobar', verAprobar], resumen: ['Resumen', verResumen]
   };
   const [personas, tareas, asignaciones] =
     await Promise.all([Datos.personas(), Datos.tareas(), Datos.asignaciones()]);
   const datos = { personas, tareas, asignaciones };
-  const sinAsignar = asignaciones.filter(a => !a.personaId && a.fecha === Datos.hoy());
 
   dibujar(`<h1>Panel</h1>
     <nav class="pestanas">${Object.entries(secciones).map(([k, [texto]]) =>
       `<button class="pestana ${k === pestana ? 'activo' : ''}" data-id="${k}">${texto}</button>`
     ).join('')}</nav>
-    ${sinAsignar.length ? `<div class="tarjeta alta"><h3>Sin asignar hoy</h3>
-      ${sinAsignar.map(a => `<p>${esc(tareas.find(t => t.id === a.tareaId).nombre)}</p>`).join('')}
-    </div>` : ''}
-    <section id="seccion"></section>
-    <h2>Reparto de hoy</h2>
-    <p>Solo cambia lo que quedó sin alguien que pueda hacerlo.</p>
-    <button id="repartir" class="grande">🔄 Repartir de nuevo</button>`);
+    <button id="editar" class="grande principal gigante">➕ Agregar o cambiar</button>
+    <section id="seccion"></section>`);
 
   await secciones[pestana][1](datos, document.getElementById('seccion'));
   alTocar('.pestana', id => { pestana = id; return mostrar(); });
-  alTocar('#repartir', async () => { await Datos.repartirHoy(); await mostrar(); });
-  activarHechas();
+  alTocar('#editar', () => ir(pantallaEditar));
 }
 
-async function verMias({ personas }, caja) {
-  const adultos = personas.filter(p => p.rol === 'adulto');
-  if (!adultos.some(p => p.id === adultoElegido)) adultoElegido = adultos[0]?.id;
-  caja.innerHTML = `<h2>¿Quién está mirando?</h2>
-    <div class="fila">${adultos.map(p => `<button class="adulto ${p.id === adultoElegido ? 'activo' : ''}"
-      data-id="${p.id}">${esc(p.apodo)}</button>`).join('')}</div>
-    <h2>Tareas de hoy</h2>${adultoElegido ? await listaDeHoy(adultoElegido) : ''}`;
-  alTocar('.adulto', id => { adultoElegido = id; return mostrar(); });
+async function verHoy({ personas, tareas, asignaciones }, caja) {
+  const hoy = Datos.hoy();
+  const deHoy = asignaciones.filter(a => a.fecha === hoy);
+  const tarea = a => tareas.find(t => t.id === a.tareaId);
+  const tarjetas = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
+    const lineas = deHoy.filter(a => a.personaId === p.id).map(a =>
+      `<p>${esc(tarea(a).nombre)}: ${nombreEstado[a.estado]}</p>`).join('');
+    const vacio = !p.presente ? 'No está en casa'
+      : await Datos.descansa(p.id) ? '😴 Descansa' : 'Sin tareas';
+    return `<article class="tarjeta"><h3>${esc(p.apodo)}</h3>${lineas || `<p>${vacio}</p>`}</article>`;
+  }));
+  const sinAsignar = deHoy.filter(a => !a.personaId);
+  caja.innerHTML = `<h2>Lo que toca hoy</h2>${tarjetas.join('')}
+    ${sinAsignar.length ? `<div class="tarjeta alta"><h3>Sin asignar hoy</h3>
+      ${sinAsignar.map(a => `<p>${esc(tarea(a).nombre)}</p>`).join('')}</div>` : ''}
+    <button id="repartir" class="grande">🔄 Repartir de nuevo</button>
+    <p>Solo cambia lo que quedó sin alguien que pueda hacerlo.</p>`;
+  alTocar('#repartir', async () => { await Datos.repartirHoy(); await mostrar(); });
 }
 
 function verAprobar({ personas, tareas, asignaciones }, caja) {
@@ -277,7 +279,7 @@ function verAprobar({ personas, tareas, asignaciones }, caja) {
 async function verResumen({ personas, tareas, asignaciones }, caja) {
   const hoy = Datos.hoy();
   const desde = Datos.sumar(hoy, -6);
-  const tarjetas = await Promise.all(personas.map(async p => {
+  const tarjetas = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
     const suyas = asignaciones.filter(a => a.personaId === p.id);
     const dias = await Promise.all([['Ayer', Datos.sumar(hoy, -1)], ['Hoy', hoy]]
       .map(async ([titulo, fecha]) => {
@@ -297,14 +299,18 @@ async function verResumen({ personas, tareas, asignaciones }, caja) {
   caja.innerHTML = '<h2>Cómo viene cada uno</h2>' + tarjetas.join('');
 }
 
-function verEditar({ personas, tareas }, caja) {
-  const bloque = (tipo, titulo, lista, campo) => `<h2>${titulo}</h2>
-    <button class="grande principal editar" data-tipo="${tipo}" data-id="">+ Agregar</button>
+async function pantallaEditar() {
+  const [personas, tareas] = await Promise.all([Datos.personas(), Datos.tareas()]);
+  const botones = (tipo, lista, campo) => `
+    <button class="grande principal editar" data-tipo="${tipo}" data-id="">+ Agregar ${tipo === 'tareas' ? 'tarea' : 'persona'}</button>
     ${lista.map(x => `<button class="grande editar" data-tipo="${tipo}" data-id="${x.id}">
       ✏️ ${esc(x[campo])}${tipo === 'tareas' ? `<br><small>${textoFrecuencia(x.frecuenciaDias)}${
         x.frecuenciaDias === 0 && x.ultimaVezHecha ? ' · ya hecha' : ''}</small>` : ''}</button>`).join('')}`;
-  caja.innerHTML = bloque('personas', 'Personas', personas, 'apodo') +
-    bloque('tareas', 'Tareas', tareas, 'nombre');
+  dibujar(`<h1>Agregar o cambiar</h1>
+    <h2>Tareas</h2>${botones('tareas', tareas, 'nombre')}
+    <details ${personasAbiertas ? 'open' : ''}><summary>👨‍👩‍👧 Personas</summary>
+      ${botones('personas', personas, 'apodo')}</details>`);
+  app.querySelector('details').ontoggle = e => { personasAbiertas = e.target.open; };
   alTocar('.editar', (id, el) => ir(() => formulario(el.dataset.tipo, id)));
 }
 
@@ -321,7 +327,7 @@ const campos = {
     ['esfuerzo', 'Esfuerzo (cuánto cansa: 1 liviana, 2 media, 3 pesada)', [1, 2, 3]],
     ['capacidadMinima', 'Capacidad mínima (qué tan difícil es: solo le toca a quien tenga este número o más)', niveles],
     ['quienPuede', 'Quién puede (a quiénes les puede tocar)', ['todos', 'varones', 'mujeres']],
-    ['soloAdultos', 'Solo adultos (nunca le toca a un hijo)', 'checkbox'],
+    ['soloAdultos', 'No apta para hijos (no se sortea, la hacen los adultos)', 'checkbox'],
     ['frecuenciaDias', '¿Cada cuánto se hace? (cuándo vuelve a tocar después de aprobada)', 'frecuencia']
   ]
 };

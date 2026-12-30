@@ -89,3 +89,7 @@ input[type="checkbox"] { display: inline-block; width: 24px; min-height: 24px; m
 @keyframes ganar { from { transform: scale(.6) rotate(-6deg); } }
 @keyframes caer { to { transform: translateY(105vh) rotate(720deg); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .papelito { display: none; } }
+.tarjeta.error, .tarjeta p.error { color: var(--rojo); }
+.pestanas { grid-template-columns: repeat(3, 1fr); margin-bottom: 16px; }
+.gigante { min-height: 92px; font: 800 1.5rem var(--titulos); }
+summary { margin: 24px 0 14px; padding: 18px 20px; border-radius: 18px; background: var(--papel); box-shadow: var(--sombra); font: 800 1.3rem var(--titulos); cursor: pointer; }

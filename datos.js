@@ -97,7 +97,7 @@ const Datos = (() => {
       fecha: sumar(inicio, n),
       total: semana.filter(x => x.fecha === sumar(inicio, n)).length
     }));
-    mezclar(d.personas).forEach(p => {
+    mezclar(d.personas.filter(p => p.rol === 'hijo')).forEach(p => {
       if (semana.some(x => x.personaId === p.id)) return;
       const dia = mezclar(usos).sort((a, b) => a.total - b.total)[0];
       dia.total++;
@@ -113,7 +113,7 @@ const Datos = (() => {
     p.capacidad >= t.capacidadMinima &&
     (t.quienPuede === 'todos' ||
       p.sexo === (t.quienPuede === 'varones' ? 'varon' : 'mujer')) &&
-    (!t.soloAdultos || p.rol === 'adulto');
+    p.rol === 'hijo' && !t.soloAdultos; // los adultos solo administran
 
   // ---------- Reparto (más adelante esta decisión la toma una IA) ----------
   async function repartirTareas({ tareas, personas, asignaciones, descansos, fecha }) {
