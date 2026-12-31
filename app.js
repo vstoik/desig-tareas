@@ -23,6 +23,7 @@ async function mostrar() {
     const texto = error.message.startsWith('Código de familia')
       ? error.message : 'No pudimos cargar los datos. Recargá la página.';
     app.innerHTML = `<p class="tarjeta error">${esc(texto)}</p>`;
+    if (error.message.startsWith('Código de familia')) pedirCodigo();
   }
 }
 function ir(pantalla) { historial.push(pantalla); window.scrollTo(0, 0); return mostrar(); }
@@ -66,52 +67,82 @@ function marcarVistas(personaId, ids) {
   } catch { /* sin memoria: se vuelve a mostrar la próxima vez */ }
 }
 
+let audio;
+function sonar(frecuencia, dura = .05) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.frequency.value = frecuencia;
+  g.gain.setValueAtTime(.08, t);
+  g.gain.exponentialRampToValueAtTime(.001, t + dura);
+  o.connect(g).connect(audio.destination);
+  o.start(t);
+  o.stop(t + dura);
+}
+
 function sortear(ganadoras, todas) {
   const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const colores = ['#ffc93c', '#ff6b8b', '#4be0b0', '#8ec5ff', '#c9a6ff', '#ff9f5a'];
+  const nombres = [...todas];
+  while (nombres.length < 6) nombres.push(...todas);
+  const n = nombres.length, porcion = 360 / n;
+  const color = i => colores[i === n - 1 && i % 6 === 0 ? 3 : i % 6];
+  const fondo = nombres.map((_, i) => `${color(i)} ${i * porcion}deg ${(i + 1) * porcion}deg`).join(',');
   const capa = document.createElement('div');
   capa.className = 'sorteo';
   capa.setAttribute('role', 'dialog');
   capa.setAttribute('aria-modal', 'true');
-  capa.innerHTML = `<h2></h2><div class="bolillero"><span></span></div>
+  capa.innerHTML = `<h2></h2><div class="ruleta"><b></b><div class="disco" style="background:conic-gradient(${fondo})">
+    ${nombres.map((t, i) => `<span style="transform:rotate(${(i + .5) * porcion - 90}deg)">${esc(t.length > 13 ? t.slice(0, 12) + '…' : t)}</span>`).join('')}
+    </div></div><p class="premio" aria-live="assertive"></p>
     <button class="grande principal seguir"></button><button class="saltar">Saltar sorteo</button>`;
   document.body.append(capa);
-  const [titulo, caja, seguir, saltar] = capa.children;
-  const texto = caja.firstElementChild;
-  const colores = ['#ffc93c', '#ff6b8b', '#4be0b0', '#fff'];
-  let i = 0, reloj;
+  const [titulo, ruleta, premio, boton, saltar] = capa.children;
+  const disco = ruleta.lastElementChild;
+  let i = 0, giro = 0, reloj, tictac;
 
   return new Promise(listo => {
-    const cerrar = () => { clearTimeout(reloj); capa.remove(); listo(); };
+    const cerrar = () => { clearTimeout(reloj); clearInterval(tictac); capa.remove(); listo(); };
+    const preparar = () => {
+      titulo.textContent = i ? '¡Va otra!' : '¿Qué te va a tocar?';
+      premio.textContent = '';
+      boton.textContent = '🎯 ¡Girar!';
+      boton.disabled = false;
+      boton.onclick = girar;
+      boton.focus();
+    };
+    const girar = () => {
+      try { audio ||= new AudioContext(); audio.resume(); } catch { /* sin sonido */ }
+      boton.disabled = true;
+      titulo.textContent = 'Girando… 🤞';
+      const meta = 360 - (nombres.indexOf(ganadoras[i]) + .5) * porcion;
+      giro += 360 * 5 + (meta - giro % 360 + 360) % 360;
+      disco.style.transform = `rotate(${giro}deg)`;
+      let paso = 0, espera = 0;
+      tictac = setInterval(() => {
+        if (++espera < 1 + paso / 8) return;
+        espera = 0; paso++; sonar(700);
+      }, 70);
+      reloj = setTimeout(premiar, quieto ? 0 : 4200);
+    };
     const premiar = () => {
-      titulo.textContent = '¡Te tocó!';
-      texto.textContent = ganadoras[i];
-      caja.className = 'bolillero gano';
-      seguir.hidden = false;
-      seguir.textContent = i < ganadoras.length - 1 ? 'Sortear la siguiente' : 'Ver mis tareas';
-      seguir.focus();
-      for (let n = 0; n < 60; n++) {
+      clearInterval(tictac);
+      [523, 659, 784].forEach((f, k) => setTimeout(() => sonar(f, .25), k * 120));
+      navigator.vibrate?.([80, 40, 160]);
+      titulo.textContent = '¡Te tocó! 🎉';
+      premio.textContent = ganadoras[i];
+      boton.disabled = false;
+      boton.textContent = i < ganadoras.length - 1 ? 'Sortear la siguiente' : 'Ver mis tareas';
+      boton.onclick = () => (++i < ganadoras.length ? preparar() : cerrar());
+      for (let k = 0; k < 60; k++) {
         const p = document.createElement('i');
         p.className = 'papelito';
-        p.style.cssText = `left:${Math.random() * 100}%;background:${colores[n % 4]};animation-delay:${Math.random() * .6}s`;
+        p.style.cssText = `left:${Math.random() * 100}%;background:${colores[k % 6]};animation-delay:${Math.random() * .6}s`;
         capa.append(p);
         setTimeout(() => p.remove(), 3000);
       }
     };
-    const girar = (paso = 0) => {
-      if (quieto || paso >= 24) return premiar();
-      texto.textContent = todas[(paso + i) % todas.length];
-      texto.replaceWith(texto); // reinicia la animación
-      reloj = setTimeout(() => girar(paso + 1), 60 + paso * paso * .6);
-    };
-    const empezar = () => {
-      titulo.textContent = 'Sorteando tu tarea…';
-      caja.className = 'bolillero girando';
-      seguir.hidden = true;
-      girar();
-    };
-    seguir.onclick = () => (++i < ganadoras.length ? empezar() : cerrar());
     saltar.onclick = cerrar;
-    empezar();
+    preparar();
   });
 }
 
@@ -121,6 +152,14 @@ function inicio() {
     ${botonGrande('hijo', '🧒 Hijo/a', 'principal')}
     ${botonGrande('adulto', '🧑 Mamá/Papá')}`);
   alTocar('.grande', rol => ir(rol === 'hijo' ? elegirHijo : pedirPin));
+  if (instalador) {
+    app.insertAdjacentHTML('beforeend', '<button id="instalar" class="grande">📲 Instalar la app</button>');
+    app.querySelector('#instalar').onclick = async e => {
+      e.target.remove();
+      await instalador.prompt();
+      instalador = null;
+    };
+  }
 }
 
 async function elegirHijo() {
@@ -129,10 +168,9 @@ async function elegirHijo() {
   alTocar('.grande', id => ir(() => misTareas(id)));
 }
 
-async function listaDeHoy(personaId) {
-  const descansa = await Datos.descansa(personaId);
+function listaDeHoy(personaId, { tareas, asignaciones, descansos }) {
+  const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
   const aviso = descansa ? '<h2>😴 Hoy descansás. ¡Disfrutalo!</h2>' : '';
-  const [tareas, asignaciones] = await Promise.all([Datos.tareas(), Datos.asignaciones()]);
   const mias = asignaciones
     .filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
       (!descansa || ['rechazada', 'no_puedo'].includes(a.estado)))
@@ -184,22 +222,29 @@ function pedirMotivo(id) {
 }
 
 async function misTareas(personaId) {
-  await Datos.repartirHoy();
-  const yo = (await Datos.nombres('hijo')).find(h => h.id === personaId);
-  dibujar(`<h1>Hola, ${esc(yo.apodo)}</h1>${await listaDeHoy(personaId)}`);
-  activarHechas();
+  const pantalla = historial[historial.length - 1];
+  if (!app.querySelector(`[data-hijo="${personaId}"]`)) {
+    dibujar('<p class="tarjeta cargando"><span>🎡</span> Preparando tu ruleta…</p>');
+  }
+  const datos = await Datos.repartirHoy();
+  if (historial[historial.length - 1] !== pantalla) return; // ya se fue
+  const { personas, tareas, asignaciones, descansos } = datos;
+  const yo = personas.find(h => h.id === personaId);
 
-  if (sorteando) return;
-  const [tareas, asignaciones] = await Promise.all([Datos.tareas(), Datos.asignaciones()]);
   const vistas = yaVistas(personaId);
   const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
     a.estado === 'pendiente' && !vistas.includes(a.id));
-  if (!nuevas.length || await Datos.descansa(personaId)) return;
-  const nombre = id => tareas.find(t => t.id === id).nombre;
-  sorteando = true;
-  await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
-  marcarVistas(personaId, nuevas.map(a => a.id));
-  sorteando = false;
+  const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
+  if (!sorteando && nuevas.length && !descansa) {
+    const nombre = id => tareas.find(t => t.id === id).nombre;
+    sorteando = true;
+    try {
+      await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
+      marcarVistas(personaId, nuevas.map(a => a.id));
+    } finally { sorteando = false; }
+  }
+  dibujar(`<div data-hijo="${esc(personaId)}"><h1>Hola, ${esc(yo.apodo)}</h1>${listaDeHoy(personaId, datos)}</div>`);
+  activarHechas();
 }
 
 // ---------- Ingreso de Mamá/Papá ----------
@@ -281,9 +326,20 @@ async function verHoy({ personas, tareas, asignaciones }, caja) {
     return `<article class="tarjeta"><h3>${esc(p.apodo)}</h3>${lineas || `<p>${vacio}</p>`}</article>`;
   }));
   const sinAsignar = deHoy.filter(a => !a.personaId);
+  const lineasMensaje = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
+    const suyas = deHoy.filter(a => a.personaId === p.id).map(a => tarea(a).nombre);
+    const texto = !p.presente ? '🏃 No está en casa'
+      : suyas.length ? suyas.join(', ')
+      : await Datos.descansa(p.id) ? '😴 Hoy descansa' : '🎉 Sin tareas';
+    return `*${p.apodo}:* ${texto}`;
+  }));
+  const fechaLarga = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const mensaje = [`🏠 *Tareas del ${fechaLarga}*`, '', ...lineasMensaje,
+    ...(sinAsignar.length ? ['', `⚠️ Sin asignar: ${sinAsignar.map(a => tarea(a).nombre).join(', ')}`] : [])].join('\n');
   caja.innerHTML = `<h2>Lo que toca hoy</h2>${tarjetas.join('')}
     ${sinAsignar.length ? `<div class="tarjeta alta"><h3>Sin asignar hoy</h3>
       ${sinAsignar.map(a => `<p>${esc(tarea(a).nombre)}</p>`).join('')}</div>` : ''}
+    <a class="grande ok whatsapp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(mensaje)}">💬 Mandar por WhatsApp</a>
     <button id="repartir" class="grande">🔄 Repartir de nuevo</button>
     <p>Solo cambia lo que quedó sin alguien que pueda hacerlo.</p>`;
   alTocar('#repartir', async () => { await Datos.repartirHoy(); await mostrar(); });
@@ -430,5 +486,28 @@ async function formulario(tipo, id) {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !sorteando && !app.querySelector('form')) mostrar();
 });
+
+// En la app instalada puede faltar el código: se pega el link del QR.
+function pedirCodigo() {
+  app.insertAdjacentHTML('beforeend', `<form><label>Pegá el link del QR o el código
+    <input name="codigo" autocomplete="off" required></label>
+    <button class="grande principal">Entrar</button></form>`);
+  app.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    const v = e.target.codigo.value.trim();
+    const c = v.includes('#') ? new URLSearchParams(v.split('#')[1]).get('familia') : v;
+    try { localStorage.setItem('familia', c || ''); } catch { /* sin memoria */ }
+    location.hash = 'familia=' + encodeURIComponent(c || '');
+    mostrar();
+  };
+}
+
+let instalador = null;
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  instalador = e;
+  if (historial.length === 1) mostrar();
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 ir(inicio);

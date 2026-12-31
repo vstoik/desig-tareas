@@ -71,25 +71,25 @@ input[type="checkbox"] { display: inline-block; width: 24px; min-height: 24px; m
 /* Sorteo */
 .sorteo {
   position: fixed; inset: 0; z-index: 10; display: grid; place-content: center; justify-items: center;
-  gap: 24px; padding: 24px; overflow: hidden; text-align: center; color: #fff;
+  gap: 14px; padding: 20px; overflow: hidden; text-align: center; color: #fff;
   background: radial-gradient(circle at 50% 35%, #6c4be8, #241b52 75%);
 }
 .sorteo h2 { margin: 0; font-size: 1.9rem; }
-.bolillero {
-  display: grid; place-items: center; width: min(320px, 85vw); min-height: 180px; padding: 20px;
-  background: #fff; color: var(--tinta); border: 8px solid var(--sol); border-radius: 32px;
-  font: 800 1.7rem/1.2 var(--titulos); overflow-wrap: anywhere;
-}
-.bolillero.girando span { animation: rodar .09s linear; }
-.bolillero.gano { animation: ganar .6s cubic-bezier(.2, 1.8, .4, 1); }
+.ruleta { position: relative; --d: min(300px, 82vw, 46vh); width: var(--d); height: var(--d); }
+.ruleta b { position: absolute; z-index: 2; top: -12px; left: calc(50% - 16px); border: 16px solid transparent; border-top: 32px solid #fff; filter: drop-shadow(0 3px 2px rgb(0 0 0 / .4)); }
+.disco { position: absolute; inset: 0; overflow: hidden; border: 8px solid #fff; border-radius: 50%; color: var(--tinta); transition: transform 4.2s cubic-bezier(.12, .7, .1, 1); }
+.disco span { position: absolute; top: calc(50% - .7em); left: 50%; width: 50%; padding-right: 10px; text-align: right; font: 800 .85rem/1.4 var(--titulos); white-space: nowrap; transform-origin: 0 50%; }
+.premio { min-height: 2.4em; margin: 0; font: 800 1.7rem/1.2 var(--titulos); color: var(--sol); overflow-wrap: anywhere; }
 .sorteo button { min-width: 220px; }
 .sorteo .saltar { min-height: 40px; background: none; box-shadow: none; color: #fff; text-decoration: underline; }
 .papelito { position: absolute; top: -20px; width: 10px; height: 16px; animation: caer 2.2s ease-in forwards; }
-@keyframes rodar { from { transform: translateY(-40px); opacity: 0; } }
-@keyframes ganar { from { transform: scale(.6) rotate(-6deg); } }
 @keyframes caer { to { transform: translateY(105vh) rotate(720deg); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .papelito { display: none; } }
 .tarjeta.error, .tarjeta p.error { color: var(--rojo); }
 .pestanas { grid-template-columns: repeat(3, 1fr); margin-bottom: 16px; }
 .gigante { min-height: 92px; font: 800 1.5rem var(--titulos); }
 summary { margin: 24px 0 14px; padding: 18px 20px; border-radius: 18px; background: var(--papel); box-shadow: var(--sombra); font: 800 1.3rem var(--titulos); cursor: pointer; }
+.whatsapp { display: grid; place-items: center; border-radius: 16px; font-weight: 800; text-decoration: none; color: #fff; box-shadow: var(--sombra); }
+.cargando { text-align: center; font-weight: 800; }
+.cargando span { display: block; font-size: 3rem; animation: vuelta 1s linear infinite; }
+@keyframes vuelta { to { transform: rotate(360deg); } }

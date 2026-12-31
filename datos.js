@@ -80,10 +80,10 @@ const Datos = (() => {
       const { datos, version } = await traer();
       const antes = JSON.stringify(datos);
       await cambio(datos);
-      if (version > 0 && JSON.stringify(datos) === antes) return;
+      if (version > 0 && JSON.stringify(datos) === antes) return datos;
       if (await llamar('guardar', { p_datos: datos, p_version: version })) {
         pedido = null;
-        return;
+        return datos;
       }
     }
     throw new Error('No se pudo guardar. Probá de nuevo.');
@@ -136,22 +136,62 @@ const Datos = (() => {
       return t.frecuenciaDias > 0 && dias(t.ultimaVezHecha, fecha) >= t.frecuenciaDias;
     }).sort((a, b) => peso[a.prioridad] - peso[b.prioridad] || b.esfuerzo - a.esfuerzo);
 
-    return tocan.map(t => {
-      // Quien avisó hoy que no puede con esta tarea no vuelve a recibirla.
-      const posibles = personas.filter(p => puede(p, t, descansos, fecha) &&
-        !excusas.some(x => x.tareaId === t.id && x.personaId === p.id && x.fecha === fecha));
-      if (!posibles.length) return { tareaId: t.id, personaId: null }; // sin asignar
+    const excusado = (p, t) => excusas.some(x =>
+      x.tareaId === t.id && x.personaId === p.id && x.fecha === fecha);
+    const sirve = (p, t) => puede(p, t, descansos, fecha) && !excusado(p, t);
+    const cuantas = {};
+    personas.forEach(p => {
+      cuantas[p.id] = asignaciones.filter(a => a.personaId === p.id && a.fecha === fecha).length;
+    });
 
-      const minima = Math.min(...posibles.map(p => carga[p.id]));
-      let parejos = posibles.filter(p => carga[p.id] === minima);
-      const anterior = asignaciones
-        .filter(a => a.tareaId === t.id && a.personaId)
-        .sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
-      const sinRepetir = parejos.filter(p => p.id !== anterior?.personaId);
-      if (sinRepetir.length) parejos = sinRepetir;
-      const elegido = mezclar(parejos)[0];
-      carga[elegido.id] += t.esfuerzo;
+    // 1) Una tarea para cada uno que no tenga, empezando por el de menor nivel.
+    //    Si hace falta, se le cambia la tarea a otro para que entren más.
+    const duenio = new Map(); // tarea -> persona
+    const buscar = (p, probadas) => tocan.some(t => {
+      if (probadas.has(t.id) || !sirve(p, t)) return false;
+      probadas.add(t.id);
+      if (duenio.has(t.id) && !buscar(duenio.get(t.id), probadas)) return false;
+      duenio.set(t.id, p);
+      return true;
+    });
+    mezclar(personas).filter(p => !cuantas[p.id])
+      .sort((a, b) => a.capacidad - b.capacidad || carga[a.id] - carga[b.id])
+      .forEach(p => buscar(p, new Set()));
+    duenio.forEach((p, id) => { cuantas[p.id]++; carga[p.id] += esfuerzo(id); });
+
+    // 2) Lo que sobra: a quien menos tiene hoy y en la semana.
+    return tocan.map(t => {
+      let elegido = duenio.get(t.id);
+      if (!elegido) {
+        elegido = mezclar(personas.filter(p => sirve(p, t))).sort((a, b) =>
+          cuantas[a.id] - cuantas[b.id] || carga[a.id] - carga[b.id] ||
+          a.capacidad - b.capacidad)[0];
+        if (!elegido) return { tareaId: t.id, personaId: null }; // sin asignar
+        cuantas[elegido.id]++;
+        carga[elegido.id] += t.esfuerzo;
+      }
       return { tareaId: t.id, personaId: elegido.id };
+    });
+  }
+
+  // Si alguien quedó sin nada, se le pasa una tarea sin hacer de otro que
+  // tenga dos o más, o que tenga más nivel.
+  function nivelar(d, fecha) {
+    const deHoy = id => d.asignaciones.filter(a => a.personaId === id && a.fecha === fecha);
+    mezclar(d.personas).sort((a, b) => a.capacidad - b.capacidad).forEach(p => {
+      if (deHoy(p.id).length) return;
+      const donantes = [...d.personas].sort((a, b) =>
+        deHoy(b.id).length - deHoy(a.id).length || b.capacidad - a.capacidad);
+      for (const otro of donantes) {
+        if (deHoy(otro.id).length < 2 && otro.capacidad <= p.capacidad) continue;
+        const a = deHoy(otro.id).find(x => {
+          const t = d.tareas.find(t => t.id === x.tareaId);
+          return x.estado === 'pendiente' && puede(p, t, d.descansos, fecha) &&
+            !(d.excusas || []).some(e =>
+              e.tareaId === t.id && e.personaId === p.id && e.fecha === fecha);
+        });
+        if (a) { Object.assign(a, { id: nuevoId(), personaId: p.id }); return; }
+      }
     });
   }
 
@@ -170,6 +210,7 @@ const Datos = (() => {
     const nuevas = await repartirTareas({ ...d, fecha });
     nuevas.forEach(n => d.asignaciones.push(
       { id: nuevoId(), ...n, fecha, estado: 'pendiente' }));
+    nivelar(d, fecha);
   }
 
   return {
