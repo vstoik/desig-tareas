@@ -21,7 +21,7 @@ async function mostrar() {
   } catch (error) {
     console.error(error);
     const texto = error.message.startsWith('Código de familia')
-      ? error.message : 'No pudimos cargar los datos. Recargá la página.';
+      ? error.message : `No pudimos cargar los datos. Recargá la página. Detalle: ${error.name}: ${error.message}`;
     app.innerHTML = `<p class="tarjeta error">${esc(texto)}</p>`;
     if (error.message.startsWith('Código de familia')) pedirCodigo();
   }
