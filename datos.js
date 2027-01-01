@@ -53,6 +53,7 @@ const Datos = (() => {
   async function llamar(funcion, parametros = {}) {
     const r = await fetch(`${URL_PROYECTO}/rest/v1/rpc/${funcion}`, {
       method: 'POST',
+      signal: AbortSignal.timeout(15000), // que no quede esperando para siempre
       headers: { apikey: CLAVE_PUBLICA, 'Content-Type': 'application/json' },
       body: JSON.stringify({ p_codigo: codigo(), ...parametros })
     });
