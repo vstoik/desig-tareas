@@ -26,9 +26,32 @@ async function mostrar() {
     if (error.message.startsWith('Código de familia')) pedirCodigo();
   }
 }
-function ir(pantalla) { historial.push(pantalla); window.scrollTo(0, 0); return mostrar(); }
-function reemplazar(pantalla) { historial.pop(); return ir(pantalla); }
-botonVolver.onclick = () => { historial.pop(); mostrar(); };
+// Cada pantalla se anota también en el historial del celu, así "atrás" vuelve una sola.
+let alVolver = null;
+function ir(pantalla) {
+  historial.push(pantalla);
+  if (historial.length > 1) history.pushState({ n: historial.length }, '');
+  window.scrollTo(0, 0);
+  return mostrar();
+}
+function reemplazar(pantalla) {
+  historial[historial.length - 1] = pantalla;
+  window.scrollTo(0, 0);
+  return mostrar();
+}
+const volver = () => new Promise(listo => { alVolver = listo; history.back(); });
+botonVolver.onclick = () => history.back();
+history.replaceState({ n: 1 }, '');
+addEventListener('popstate', async e => {
+  const n = e.state?.n || 1;
+  // "Adelante" (o restos de antes de recargar): no hay pantalla guardada.
+  if (n > historial.length) return history.go(historial.length - n);
+  historial.length = n;
+  cerrarSorteo?.();
+  await mostrar();
+  alVolver?.();
+  alVolver = null;
+});
 
 function dibujar(html) { app.innerHTML = html; }
 function alTocar(selector, accion) {
@@ -53,6 +76,7 @@ const botonPersona = p =>
 
 // ---------- Sorteo ----------
 let sorteando = false;
+let cerrarSorteo = null;
 // Recuerda en este celu qué tareas ya se sortearon hoy.
 function yaVistas(personaId) {
   try {
@@ -101,7 +125,8 @@ function sortear(ganadoras, todas) {
   let i = 0, giro = 0, reloj, tictac;
 
   return new Promise(listo => {
-    const cerrar = () => { clearTimeout(reloj); clearInterval(tictac); capa.remove(); listo(); };
+    const cerrar = () => { clearTimeout(reloj); clearInterval(tictac); capa.remove(); cerrarSorteo = null; listo(); };
+    cerrarSorteo = cerrar;
     const preparar = () => {
       titulo.textContent = i ? '¡Va otra!' : '¿Qué te va a tocar?';
       premio.textContent = '';
@@ -150,8 +175,10 @@ function sortear(ganadoras, todas) {
 function inicio() {
   dibujar(`<h1>¿Quién sos?</h1>
     ${botonGrande('hijo', '🧒 Hijo/a', 'principal')}
-    ${botonGrande('adulto', '🧑 Mamá/Papá')}`);
+    ${botonGrande('adulto', '🧑 Mamá/Papá')}
+    <section id="notas"></section>`);
   alTocar('.grande', rol => ir(rol === 'hijo' ? elegirHijo : pedirPin));
+  verNotas(app.querySelector('#notas'));
   if (instalador) {
     app.insertAdjacentHTML('beforeend', '<button id="instalar" class="grande">📲 Instalar la app</button>');
     app.querySelector('#instalar').onclick = async e => {
@@ -160,6 +187,55 @@ function inicio() {
       instalador = null;
     };
   }
+}
+
+// ---------- Notas (las puede cambiar cualquiera) ----------
+const escribirNota = (id = '', actual = '') => ir(() => pedirTexto(
+  id ? 'Editar nota' : 'Nueva nota', 'Ej: Soy Sofi y me fui a lo de la abuela', actual, 140,
+  texto => Datos.guardarNota(id, texto)));
+
+async function verNotas(caja) {
+  let notas;
+  try { notas = await Datos.notas(); } catch (error) {
+    console.error(error);
+    caja.innerHTML = '<p>No se pudieron cargar las notas.</p>';
+    return;
+  }
+  if (!caja.isConnected) return;
+  caja.innerHTML = `<h2>📝 Notas</h2>${notas.map(n => `<article class="tarjeta"><p>${esc(n.texto)}</p>
+    <div class="fila"><button class="editar-nota" data-id="${esc(n.id)}">✏️ Editar</button>
+    <button class="no borrar-nota" data-id="${esc(n.id)}">🗑️ Borrar</button></div></article>`).join('') || '<p>No hay notas.</p>'}
+    <button id="nueva-nota" class="grande">+ Dejar una nota</button>`;
+  alTocar('#nueva-nota', () => escribirNota());
+  alTocar('.editar-nota', id => escribirNota(id, notas.find(n => n.id === id).texto));
+  alTocar('.borrar-nota', async id => {
+    if (!confirm('¿Borrar esta nota?')) return;
+    await Datos.borrarNota(id);
+    await mostrar();
+  });
+}
+
+// Formulario de un solo texto (nombre o nota).
+function pedirTexto(titulo, etiqueta, actual, largo, guardar) {
+  dibujar(`<h1>${titulo}</h1>
+    <form><label>${etiqueta}<input name="texto" maxlength="${largo}" autocomplete="off" value="${esc(actual)}" required></label>
+    <p class="error" role="alert"></p>
+    <button class="grande principal">Guardar</button></form>`);
+  app.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const texto = e.target.elements.texto.value.trim();
+    const aviso = app.querySelector('.error');
+    if (!texto) { aviso.textContent = 'Escribí algo.'; return; }
+    e.submitter.disabled = true;
+    try {
+      await guardar(texto);
+      await volver();
+    } catch (error) {
+      console.error(error);
+      aviso.textContent = 'No se pudo guardar. Revisá la conexión y probá de nuevo.';
+      e.submitter.disabled = false;
+    }
+  };
 }
 
 async function elegirHijo() {
@@ -211,8 +287,7 @@ function pedirMotivo(id) {
     e.submitter.disabled = true;
     try {
       await Datos.noPuedo(id, motivo);
-      historial.pop();
-      await mostrar();
+      await volver();
     } catch (error) {
       console.error(error);
       aviso.textContent = 'No se pudo enviar. Revisá la conexión y probá de nuevo.';
@@ -240,11 +315,15 @@ async function misTareas(personaId) {
     sorteando = true;
     try {
       await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
-      marcarVistas(personaId, nuevas.map(a => a.id));
+      if (historial[historial.length - 1] === pantalla) marcarVistas(personaId, nuevas.map(a => a.id));
     } finally { sorteando = false; }
   }
-  dibujar(`<div data-hijo="${esc(personaId)}"><h1>Hola, ${esc(yo.apodo)}</h1>${listaDeHoy(personaId, datos)}</div>`);
+  if (historial[historial.length - 1] !== pantalla) return; // tocó atrás en el sorteo
+  dibujar(`<div data-hijo="${esc(personaId)}"><h1>Hola, ${esc(yo.apodo)}</h1>${listaDeHoy(personaId, datos)}
+    <button id="nombre" class="grande">✏️ Cambiar mi nombre</button></div>`);
   activarHechas();
+  alTocar('#nombre', () => ir(() => pedirTexto('Cambiar mi nombre', 'Mi nombre', yo.apodo, 40,
+    texto => Datos.cambiarApodo(personaId, texto))));
 }
 
 // ---------- Ingreso de Mamá/Papá ----------
@@ -282,14 +361,14 @@ async function quienesFaltan() {
   app.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const ausentes = [...app.querySelectorAll('input:checked')].map(i => i.value);
-    historial.pop(); // saca esta pantalla
-    await entrarAlPanel(ausentes);
+    await entrarAlPanel(ausentes, true);
   };
 }
 
-async function entrarAlPanel(ausentes) {
+async function entrarAlPanel(ausentes, hayQueVolver) {
   await Datos.guardarPresentes(ausentes);
   await Datos.repartirHoy();
+  if (hayQueVolver) await volver();
   await reemplazar(panel);
 }
 
@@ -463,8 +542,7 @@ async function formulario(tipo, id) {
       return;
     }
     await Datos.borrar(tipo, id);
-    historial.pop();
-    await mostrar();
+    await volver();
   });
   app.querySelector('form').onsubmit = async e => {
     e.preventDefault();
@@ -477,8 +555,7 @@ async function formulario(tipo, id) {
     if (nuevo.apodo === '' || nuevo.nombre === '') return;
     e.submitter.disabled = true;
     await Datos.guardar(tipo, nuevo);
-    historial.pop();
-    await mostrar();
+    await volver();
   };
 }
 
@@ -497,7 +574,7 @@ function pedirCodigo() {
     const v = e.target.codigo.value.trim();
     const c = v.includes('#') ? new URLSearchParams(v.split('#')[1]).get('familia') : v;
     try { localStorage.setItem('familia', c || ''); } catch { /* sin memoria */ }
-    location.hash = 'familia=' + encodeURIComponent(c || '');
+    history.replaceState(history.state, '', '#familia=' + encodeURIComponent(c || ''));
     mostrar();
   };
 }

@@ -268,6 +268,25 @@ const Datos = (() => {
     async descansa(personaId, fecha = hoy()) {
       return (await leer()).descansos.some(x => x.personaId === personaId && x.fecha === fecha);
     },
+    async notas() { return (await leer()).notas || []; },
+    async guardarNota(id, texto) {
+      const idNuevo = nuevoId();
+      await modificar(d => {
+        d.notas ||= [];
+        const nota = d.notas.find(x => x.id === id);
+        if (nota) nota.texto = texto;
+        else d.notas.push({ id: idNuevo, texto });
+      });
+    },
+    async borrarNota(id) {
+      await modificar(d => { d.notas = (d.notas || []).filter(x => x.id !== id); });
+    },
+    async cambiarApodo(id, apodo) {
+      await modificar(d => {
+        const p = d.personas.find(x => x.id === id);
+        if (p) p.apodo = apodo;
+      });
+    },
     async guardarPresentes(ausentes) {
       await modificar(d => {
         d.personas.forEach(p => { p.presente = !ausentes.includes(p.id); });
