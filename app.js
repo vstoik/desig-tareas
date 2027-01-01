@@ -298,13 +298,14 @@ async function misTareas(personaId) {
   const { personas, tareas, asignaciones, descansos } = datos;
   const yo = personas.find(h => h.id === personaId);
 
-  const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-    a.estado === 'pendiente');
+  // Sortea todo lo de hoy que ve en su lista, esté o no hecho (menos lo que avisó que no puede).
   const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
-  if (entrando && !sorteando && nuevas.length && (!descansa || nuevas.some(a => a.forzada || a.especial))) {
-    const nombre = id => tareas.find(t => t.id === id).nombre;
+  const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
+    a.estado !== 'no_puedo' && (!descansa || a.forzada || a.especial || a.estado === 'rechazada'));
+  if (entrando && !sorteando && nuevas.length) {
     sorteando = true;
     try {
+    const nombre = id => tareas.find(t => t.id === id).nombre;
       await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
     } finally { sorteando = false; }
   }
