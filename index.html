@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#3b2a8c">
+  <meta name="theme-color" content="#4a9fe0">
   <title>Tareas de casa</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icono-192.png">
@@ -13,11 +13,26 @@
 </head>
 <body>
   <header>
+    <svg class="escena" viewBox="0 0 400 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <g class="estrellas"><circle cx="30" cy="30" r="2" style="animation-delay:-0.7s"/><circle cx="85" cy="70" r="1.4" style="animation-delay:-0.3s"/><circle cx="140" cy="25" r="1.8" style="animation-delay:-0.0s"/><circle cx="190" cy="60" r="1.2" style="animation-delay:-0.3s"/><circle cx="235" cy="20" r="2" style="animation-delay:-1.3s"/><circle cx="280" cy="85" r="1.3" style="animation-delay:-0.0s"/><circle cx="380" cy="35" r="1.8" style="animation-delay:-0.7s"/><circle cx="60" cy="110" r="1.2" style="animation-delay:-1.3s"/></g>
+      <g class="astro"><circle class="halo" cx="325" cy="62" r="36"/><circle class="sol" cx="325" cy="62" r="23"/></g>
+      <g transform="translate(40 40) scale(0.9)"><g class="nube a"><path d="M0 30a18 18 0 0 1 22-17 24 24 0 0 1 44 3 15 15 0 0 1 4 29H14A15 15 0 0 1 0 30Z"/></g></g><g transform="translate(210 72) scale(0.6)"><g class="nube b"><path d="M0 30a18 18 0 0 1 22-17 24 24 0 0 1 44 3 15 15 0 0 1 4 29H14A15 15 0 0 1 0 30Z"/></g></g>
+      <path class="loma-lejos" d="M0 165Q70 115 160 158T400 135V220H0Z"/>
+      <g class="casa">
+        <g class="humo"><circle cx="103" cy="106" r="5"/><circle cx="103" cy="106" r="5"/><circle cx="103" cy="106" r="5"/></g>
+        <path fill="#9c4a3c" d="M96 112h13v30H96z"/><path fill="#fff4df" d="M52 138h70v48H52z"/>
+        <path fill="#d95f4b" d="M43 142 87 106l44 36Z"/><path fill="#3656c9" d="M80 186v-27a8 8 0 0 1 16 0v27Z"/>
+        <path class="ventana" d="M60 151h13v13H60zM102 151h13v13h-13z"/>
+      </g>
+      <g class="arbol"><path fill="#7a5236" d="M330 150h7v32h-7z"/><circle cx="333" cy="142" r="20" fill="#2f8a5b"/><circle cx="320" cy="155" r="13" fill="#3a9e68"/></g>
+      <path class="pasto" d="M0 188Q100 160 210 185T400 180V221H0Z"/>
+    </svg>
     <button id="volver" type="button" hidden>‹ Volver</button>
     <strong>Tareas de casa</strong>
   </header>
   <main id="app" aria-live="polite">Cargando…</main>
   <script src="datos.js"></script>
   <script src="app.js"></script>
+  <script src="escena.js"></script>
 </body>
 </html>

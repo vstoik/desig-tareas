@@ -1,6 +1,6 @@
 // Siempre intenta la versión nueva; sin conexión usa la última guardada.
-const CACHE = 'tareas-v1';
-const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'datos.js', 'manifest.webmanifest', 'icono-192.png'];
+const CACHE = 'tareas-v2';
+const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'app.js', 'datos.js', 'escena.js', 'manifest.webmanifest', 'icono-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)));
   self.skipWaiting();
