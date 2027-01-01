@@ -246,14 +246,17 @@ async function elegirHijo() {
 
 function listaDeHoy(personaId, { tareas, asignaciones, descansos }) {
   const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
-  const aviso = descansa ? '<h2>😴 Hoy descansás. ¡Disfrutalo!</h2>' : '';
+  const urgente = asignaciones.some(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
+    (a.forzada || a.especial));
+  const aviso = !descansa ? '' : urgente ? '<h2>Hoy descansabas, pero hay algo para vos.</h2>'
+    : '<h2>😴 Hoy descansás. ¡Disfrutalo!</h2>';
   const mias = asignaciones
     .filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-      (!descansa || ['rechazada', 'no_puedo'].includes(a.estado)))
+      (!descansa || a.forzada || a.especial || ['rechazada', 'no_puedo'].includes(a.estado)))
     .map(a => ({ ...a, tarea: tareas.find(t => t.id === a.tareaId) }))
     .sort((a, b) => orden[a.tarea.prioridad] - orden[b.tarea.prioridad]);
   if (!mias.length) return aviso || '<p>Hoy no tenés tareas. 🎉</p>';
-  const listas = mias.filter(a => ['por_aprobar', 'aprobada'].includes(a.estado)).length;
+  const listas = mias.filter(a => a.estado === 'aprobada').length;
   const avance = `<p>${listas} de ${mias.length} listas</p>
     <div class="avance" aria-hidden="true"><i style="width:${listas / mias.length * 100}%"></i></div>`;
   return aviso + avance + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
@@ -310,7 +313,7 @@ async function misTareas(personaId) {
   const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
     a.estado === 'pendiente' && !vistas.includes(a.id));
   const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
-  if (!sorteando && nuevas.length && !descansa) {
+  if (!sorteando && nuevas.length && (!descansa || nuevas.some(a => a.forzada || a.especial))) {
     const nombre = id => tareas.find(t => t.id === id).nombre;
     sorteando = true;
     try {
@@ -386,11 +389,13 @@ async function panel() {
       `<button class="pestana ${k === pestana ? 'activo' : ''}" data-id="${k}">${texto}</button>`
     ).join('')}</nav>
     <button id="editar" class="grande principal gigante">➕ Agregar o cambiar</button>
+    <button id="dar" class="grande">🎯 Dar una tarea a un hijo</button>
     <section id="seccion"></section>`);
 
   await secciones[pestana][1](datos, document.getElementById('seccion'));
   alTocar('.pestana', id => { pestana = id; return mostrar(); });
   alTocar('#editar', () => ir(pantallaEditar));
+  alTocar('#dar', () => ir(darTarea));
 }
 
 async function verHoy({ personas, tareas, asignaciones }, caja) {
@@ -399,7 +404,7 @@ async function verHoy({ personas, tareas, asignaciones }, caja) {
   const tarea = a => tareas.find(t => t.id === a.tareaId);
   const tarjetas = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
     const lineas = deHoy.filter(a => a.personaId === p.id).map(a =>
-      `<p>${esc(tarea(a).nombre)}: ${nombreEstado[a.estado]}</p>`).join('');
+      `<p>${esc(tarea(a).nombre)}: ${nombreEstado[a.estado]} ${a.estado === 'aprobada' ? hora(a) : ''}</p>`).join('');
     const vacio = !p.presente ? 'No está en casa'
       : await Datos.descansa(p.id) ? '😴 Descansa' : 'Sin tareas';
     return `<article class="tarjeta"><h3>${esc(p.apodo)}</h3>${lineas || `<p>${vacio}</p>`}</article>`;
@@ -416,7 +421,7 @@ async function verHoy({ personas, tareas, asignaciones }, caja) {
   const mensaje = [`🏠 *Tareas del ${fechaLarga}*`, '', ...lineasMensaje,
     ...(sinAsignar.length ? ['', `⚠️ Sin asignar: ${sinAsignar.map(a => tarea(a).nombre).join(', ')}`] : [])].join('\n');
   caja.innerHTML = `<h2>Lo que toca hoy</h2>${tarjetas.join('')}
-    ${sinAsignar.length ? `<div class="tarjeta alta"><h3>Sin asignar hoy</h3>
+    ${sinAsignar.length ? `<div class="tarjeta alta"><h3>⚠️ Sin nadie que pueda: les toca a ustedes</h3>
       ${sinAsignar.map(a => `<p>${esc(tarea(a).nombre)}</p>`).join('')}</div>` : ''}
     <a class="grande ok whatsapp" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(mensaje)}">💬 Mandar por WhatsApp</a>
     <button id="repartir" class="grande">🔄 Repartir de nuevo</button>
@@ -441,11 +446,56 @@ function verAprobar({ personas, tareas, asignaciones }, caja) {
       <p>${esc(p.apodo)}, ${a.fecha === Datos.hoy() ? 'hoy' : a.fecha.split('-').reverse().join('/')}</p>
       <div class="fila"><button class="ok aprobar" data-id="${a.id}">Aprobar</button>
       <button class="no rechazar" data-id="${a.id}">Rechazar</button></div></article>`;
-  }).join('') || '<p>No hay nada para aprobar.</p>');
+  }).join('') || '<p>No hay nada para aprobar.</p>') + '<h2>Aprobadas hoy</h2>' +
+    (asignaciones.filter(a => a.estado === 'aprobada' && (a.aprobadaEl
+      ? Datos.hoy() === new Date(a.aprobadaEl).toLocaleDateString('sv') : a.fecha === Datos.hoy()))
+    .map(a => `<article class="tarjeta"><p>${esc(personas.find(p => p.id === a.personaId).apodo)}:
+      ${esc(tareas.find(t => t.id === a.tareaId).nombre)} ${hora(a)}</p>
+      <button class="deshacer" data-id="${a.id}">↩️ Deshacer</button></article>`).join('') || '<p>Ninguna todavía.</p>');
+  alTocar('.deshacer', async id => { await Datos.deshacerAprobacion(id); await mostrar(); });
   alTocar('.aceptar', async id => { await Datos.responderNoPuedo(id, true); await mostrar(); });
   alTocar('.negar', async id => { await Datos.responderNoPuedo(id, false); await mostrar(); });
-  alTocar('.aprobar', async id => { await Datos.cambiarEstado(id, 'aprobada'); await mostrar(); });
+  alTocar('.aprobar', async id => {
+    if (!confirm('¿Aprobar esta tarea?')) return;
+    await Datos.cambiarEstado(id, 'aprobada');
+    await mostrar();
+  });
   alTocar('.rechazar', async id => { await Datos.cambiarEstado(id, 'rechazada'); await mostrar(); });
+}
+
+const hora = a => a.aprobadaEl ? new Date(a.aprobadaEl)
+  .toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
+
+async function darTarea() {
+  const [personas, tareas] = await Promise.all([Datos.personas(), Datos.tareas()]);
+  dibujar(`<h1>Dar una tarea</h1><form>
+    <label>¿A quién?<select name="quien">${personas.filter(p => p.rol === 'hijo')
+      .map(p => `<option value="${esc(p.id)}">${esc(p.apodo)}</option>`).join('')}</select></label>
+    <label>Tarea<select name="tarea"><option value="">✏️ Escribir una nueva</option>
+      ${tareas.map(t => `<option value="${esc(t.id)}">${esc(t.nombre)}</option>`).join('')}</select></label>
+    <div id="nueva"><label>Nombre<input name="nombre" maxlength="40" required></label>
+      <label>Esfuerzo<select name="esfuerzo"><option value="1">1 liviana</option>
+      <option value="2">2 media</option><option value="3">3 pesada</option></select></label></div>
+    <button class="grande principal">Dar tarea</button></form>`);
+  const form = app.querySelector('form'), campos = form.elements;
+  campos.tarea.onchange = () => {
+    app.querySelector('#nueva').hidden = !!campos.tarea.value;
+    campos.nombre.required = !campos.tarea.value;
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const nombre = campos.nombre.value.trim();
+    if (!campos.tarea.value && !nombre) return;
+    e.submitter.disabled = true;
+    try {
+      await Datos.darTarea(campos.quien.value, campos.tarea.value, nombre, Number(campos.esfuerzo.value));
+      await volver();
+    } catch (error) {
+      console.error(error);
+      alert('No se pudo guardar. Revisá la conexión y probá de nuevo.');
+      e.submitter.disabled = false;
+    }
+  };
 }
 
 async function verResumen({ personas, tareas, asignaciones }, caja) {
