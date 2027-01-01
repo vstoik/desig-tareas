@@ -77,19 +77,8 @@ const botonPersona = p =>
 // ---------- Sorteo ----------
 let sorteando = false;
 let cerrarSorteo = null;
-// Recuerda en este celu qué tareas ya se sortearon hoy.
-function yaVistas(personaId) {
-  try {
-    const guardado = JSON.parse(localStorage.getItem(`sorteo-${personaId}`));
-    return guardado?.fecha === Datos.hoy() ? guardado.ids : [];
-  } catch { return []; }
-}
-function marcarVistas(personaId, ids) {
-  try {
-    localStorage.setItem(`sorteo-${personaId}`, JSON.stringify(
-      { fecha: Datos.hoy(), ids: [...yaVistas(personaId), ...ids] }));
-  } catch { /* sin memoria: se vuelve a mostrar la próxima vez */ }
-}
+// La ruleta sale cada vez que un hijo entra (no al actualizar su pantalla).
+let entrando = false;
 
 let audio;
 function sonar(frecuencia, dura = .05) {
@@ -241,7 +230,7 @@ function pedirTexto(titulo, etiqueta, actual, largo, guardar) {
 async function elegirHijo() {
   const hijos = await Datos.nombres('hijo');
   dibujar(`<h1>Elegí tu nombre</h1>${hijos.map(botonPersona).join('')}`);
-  alTocar('.grande', id => ir(() => misTareas(id)));
+  alTocar('.grande', id => { entrando = true; return ir(() => misTareas(id)); });
 }
 
 function listaDeHoy(personaId, { tareas, asignaciones, descansos }) {
@@ -309,19 +298,18 @@ async function misTareas(personaId) {
   const { personas, tareas, asignaciones, descansos } = datos;
   const yo = personas.find(h => h.id === personaId);
 
-  const vistas = yaVistas(personaId);
   const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-    a.estado === 'pendiente' && !vistas.includes(a.id));
+    a.estado === 'pendiente');
   const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
-  if (!sorteando && nuevas.length && (!descansa || nuevas.some(a => a.forzada || a.especial))) {
+  if (entrando && !sorteando && nuevas.length && (!descansa || nuevas.some(a => a.forzada || a.especial))) {
     const nombre = id => tareas.find(t => t.id === id).nombre;
     sorteando = true;
     try {
       await sortear(nuevas.map(a => nombre(a.tareaId)), tareas.map(t => t.nombre));
-      if (historial[historial.length - 1] === pantalla) marcarVistas(personaId, nuevas.map(a => a.id));
     } finally { sorteando = false; }
   }
   if (historial[historial.length - 1] !== pantalla) return; // tocó atrás en el sorteo
+  entrando = false;
   dibujar(`<div data-hijo="${esc(personaId)}"><h1>Hola, ${esc(yo.apodo)}</h1>${listaDeHoy(personaId, datos)}
     <button id="nombre" class="grande">✏️ Cambiar mi nombre</button></div>`);
   activarHechas();
