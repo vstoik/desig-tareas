@@ -115,6 +115,27 @@ const Datos = (() => {
       p.sexo === (t.quienPuede === 'varones' ? 'varon' : 'mujer')) &&
     p.rol === 'hijo' && !t.soloAdultos; // los adultos solo administran
 
+  // ---------- Rotación ----------
+  const DIAS_SIN_REPETIR = 3;
+  const hecha = a => ['por_aprobar', 'aprobada'].includes(a.estado);
+
+  // 0 = puede tocarle. Más alto = la hizo hace menos.
+  function reciente(asignaciones, personaId, tareaId, fecha) {
+    const hace = asignaciones
+      .filter(a => a.personaId === personaId && a.tareaId === tareaId && a.fecha < fecha && hecha(a))
+      .map(a => dias(a.fecha, fecha));
+    return Math.max(0, DIAS_SIN_REPETIR + 1 - Math.min(...hace));
+  }
+
+  // Quién la tiene sin hacer. Los reemplazos de un día no se la quedan.
+  function duenioPendiente(asignaciones, tareaId, fecha) {
+    const previas = asignaciones.filter(a => a.tareaId === tareaId && a.fecha < fecha)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const desde = previas.filter(hecha).pop()?.fecha || '';
+    return previas.filter(a => a.fecha > desde && a.personaId && !a.reemplazo &&
+      ['pendiente', 'rechazada'].includes(a.estado)).pop();
+  }
+
   // ---------- Reparto (más adelante esta decisión la toma una IA) ----------
   async function repartirTareas({ tareas, personas, asignaciones, descansos, excusas = [], fecha }) {
     const peso = { alta: 0, media: 1, baja: 2 };
@@ -144,33 +165,49 @@ const Datos = (() => {
       cuantas[p.id] = asignaciones.filter(a => a.personaId === p.id && a.fecha === fecha).length;
     });
 
-    // 1) Una tarea para cada uno que no tenga, empezando por el de menor nivel.
-    //    Si hace falta, se le cambia la tarea a otro para que entren más.
+    const castigo = (p, t) => reciente(asignaciones, p.id, t.id, fecha);
+
+    // 1) Lo que quedó sin hacer vuelve a quien lo tenía. Si hoy no puede,
+    //    lo cubre otro solo por hoy.
+    const fijas = new Map(); // tarea -> datos de la pendiente
+    const cubiertas = new Set();
+    tocan.forEach(t => {
+      const deuda = duenioPendiente(asignaciones, t.id, fecha);
+      if (!deuda) return;
+      const p = personas.find(x => x.id === deuda.personaId);
+      if (!p) return;
+      if (!sirve(p, t)) { cubiertas.add(t.id); return; }
+      fijas.set(t.id, { personaId: p.id, estado: deuda.estado, fija: true });
+      cuantas[p.id]++;
+      carga[p.id] += t.esfuerzo;
+    });
+
+    // 2) Una tarea al azar para cada uno que no tenga, sin repetir las recientes.
     const duenio = new Map(); // tarea -> persona
-    const buscar = (p, probadas) => tocan.some(t => {
-      if (probadas.has(t.id) || !sirve(p, t)) return false;
+    const buscar = (p, probadas) => mezclar(tocan).some(t => {
+      if (fijas.has(t.id) || probadas.has(t.id) || !sirve(p, t) || castigo(p, t)) return false;
       probadas.add(t.id);
       if (duenio.has(t.id) && !buscar(duenio.get(t.id), probadas)) return false;
       duenio.set(t.id, p);
       return true;
     });
-    mezclar(personas).filter(p => !cuantas[p.id])
-      .sort((a, b) => a.capacidad - b.capacidad || carga[a.id] - carga[b.id])
-      .forEach(p => buscar(p, new Set()));
+    mezclar(personas).filter(p => !cuantas[p.id]).forEach(p => buscar(p, new Set()));
     duenio.forEach((p, id) => { cuantas[p.id]++; carga[p.id] += esfuerzo(id); });
 
-    // 2) Lo que sobra: a quien menos tiene hoy y en la semana.
+    // 3) Lo que sobra: primero que no repita, después a quien menos tiene.
     return tocan.map(t => {
+      if (fijas.has(t.id)) return { tareaId: t.id, ...fijas.get(t.id) };
       let elegido = duenio.get(t.id);
       if (!elegido) {
         elegido = mezclar(personas.filter(p => sirve(p, t))).sort((a, b) =>
-          cuantas[a.id] - cuantas[b.id] || carga[a.id] - carga[b.id] ||
-          a.capacidad - b.capacidad)[0];
+          castigo(a, t) - castigo(b, t) ||
+          cuantas[a.id] - cuantas[b.id] || carga[a.id] - carga[b.id])[0];
         if (!elegido) return { tareaId: t.id, personaId: null }; // sin asignar
         cuantas[elegido.id]++;
         carga[elegido.id] += t.esfuerzo;
       }
-      return { tareaId: t.id, personaId: elegido.id };
+      return { tareaId: t.id, personaId: elegido.id,
+        ...(cubiertas.has(t.id) ? { reemplazo: true } : {}) };
     });
   }
 
@@ -186,7 +223,8 @@ const Datos = (() => {
         if (deHoy(otro.id).length < 2 && otro.capacidad <= p.capacidad) continue;
         const a = deHoy(otro.id).find(x => {
           const t = d.tareas.find(t => t.id === x.tareaId);
-          return x.estado === 'pendiente' && puede(p, t, d.descansos, fecha) &&
+          return x.estado === 'pendiente' && !x.fija && puede(p, t, d.descansos, fecha) &&
+            !reciente(d.asignaciones, p.id, t.id, fecha) &&
             !(d.excusas || []).some(e =>
               e.tareaId === t.id && e.personaId === p.id && e.fecha === fecha);
         });
@@ -209,7 +247,7 @@ const Datos = (() => {
     });
     const nuevas = await repartirTareas({ ...d, fecha });
     nuevas.forEach(n => d.asignaciones.push(
-      { id: nuevoId(), ...n, fecha, estado: 'pendiente' }));
+      { id: nuevoId(), fecha, estado: 'pendiente', ...n }));
     nivelar(d, fecha);
   }
 
