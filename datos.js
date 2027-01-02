@@ -34,8 +34,7 @@ const Datos = (() => {
         p('p5', 'Juli', 'hijo', 'mujer', 2)
       ],
       tareas: [], // las cargan Mamá o Papá desde el panel
-      asignaciones: [],
-      descansos: []
+      asignaciones: []
     };
   }
 
@@ -90,27 +89,8 @@ const Datos = (() => {
     throw new Error('No se pudo guardar. Probá de nuevo.');
   }
 
-  // Un día de descanso por persona y semana, en días distintos mientras alcancen.
-  function sortearDescansos(d, fecha) {
-    const inicio = lunes(fecha);
-    const semana = d.descansos.filter(x => lunes(x.fecha) === inicio);
-    const usos = [0, 1, 2, 3, 4, 5, 6].map(n => ({
-      fecha: sumar(inicio, n),
-      total: semana.filter(x => x.fecha === sumar(inicio, n)).length
-    }));
-    mezclar(d.personas.filter(p => p.rol === 'hijo')).forEach(p => {
-      if (semana.some(x => x.personaId === p.id)) return;
-      const dia = mezclar(usos).sort((a, b) => a.total - b.total)[0];
-      dia.total++;
-      d.descansos.push({ personaId: p.id, fecha: dia.fecha });
-    });
-  }
-
-  // Un rechazo para rehacer sigue siendo tuyo aunque hoy descanses.
-  const puede = (p, t, descansos, fecha, estado) =>
+  const puede = (p, t) =>
     p.presente &&
-    (estado === 'rechazada' ||
-      !descansos.some(x => x.personaId === p.id && x.fecha === fecha)) &&
     p.capacidad >= t.capacidadMinima &&
     (t.quienPuede === 'todos' ||
       p.sexo === (t.quienPuede === 'varones' ? 'varon' : 'mujer')) &&
@@ -138,7 +118,7 @@ const Datos = (() => {
   }
 
   // ---------- Reparto (más adelante esta decisión la toma una IA) ----------
-  async function repartirTareas({ tareas, personas, asignaciones, descansos, excusas = [], fecha }) {
+  async function repartirTareas({ tareas, personas, asignaciones, excusas = [], fecha }) {
     const peso = { alta: 0, media: 1, baja: 2 };
     const esfuerzo = id => tareas.find(t => t.id === id)?.esfuerzo || 0;
     const carga = {};
@@ -162,7 +142,7 @@ const Datos = (() => {
 
     const excusado = (p, t) => excusas.some(x =>
       x.tareaId === t.id && x.personaId === p.id && x.fecha === fecha);
-    const sirve = (p, t) => puede(p, t, descansos, fecha) && !excusado(p, t);
+    const sirve = (p, t) => puede(p, t) && !excusado(p, t);
     const cuantas = {};
     personas.forEach(p => {
       cuantas[p.id] = asignaciones.filter(a => a.personaId === p.id && a.fecha === fecha).length;
@@ -179,11 +159,10 @@ const Datos = (() => {
       if (!deuda) return;
       const p = personas.find(x => x.id === deuda.personaId);
       if (!p) return;
-      // Lo que dieron los papás sigue siendo suyo aunque descanse.
+      // Lo que dieron los papás sigue siendo suyo.
       if (!deuda.especial && !sirve(p, t)) { cubiertas.add(t.id); return; }
       fijas.set(t.id, { personaId: p.id, estado: deuda.estado, fija: true,
-        ...(deuda.especial ? { especial: true } : {}),
-        ...(deuda.forzada ? { forzada: true } : {}) });
+        ...(deuda.especial ? { especial: true } : {}) });
       cuantas[p.id]++;
       carga[p.id] += t.esfuerzo;
     });
@@ -204,22 +183,17 @@ const Datos = (() => {
     const mejor = (lista, t) => mezclar(lista).sort((a, b) =>
       castigo(a, t) - castigo(b, t) || cuantas[a.id] - cuantas[b.id] || carga[a.id] - carga[b.id])[0];
 
-    // 3) Todas las urgentes salen. Si los que pueden descansan, se corta un descanso.
+    // 3) Todas las urgentes salen.
     const salen = altas.map(t => {
       if (fijas.has(t.id)) return { tareaId: t.id, ...fijas.get(t.id) };
-      let elegido = duenio.get(t.id), forzada = false;
+      let elegido = duenio.get(t.id);
       if (!elegido) {
         elegido = mejor(personas.filter(p => sirve(p, t)), t);
-        if (!elegido) {
-          elegido = mejor(personas.filter(p => puede(p, t, [], fecha) && !excusado(p, t)), t);
-          forzada = !!elegido;
-        }
         if (!elegido) return { tareaId: t.id, personaId: null }; // avisar a los papás
         cuantas[elegido.id]++;
         carga[elegido.id] += t.esfuerzo;
       }
       return { tareaId: t.id, personaId: elegido.id,
-        ...(forzada ? { forzada: true } : {}),
         ...(cubiertas.has(t.id) ? { reemplazo: true } : {}) };
     });
 
@@ -227,8 +201,7 @@ const Datos = (() => {
     const resto = tocan.filter(t => t.prioridad !== 'alta');
     resto.filter(t => fijas.has(t.id)).forEach(t => salen.push({ tareaId: t.id, ...fijas.get(t.id) }));
     resto.filter(t => t.soloAdultos).forEach(t => salen.push({ tareaId: t.id, personaId: null }));
-    const disponibles = personas.filter(p => p.presente && p.rol === 'hijo' &&
-      !descansos.some(x => x.personaId === p.id && x.fecha === fecha));
+    const disponibles = personas.filter(p => p.presente && p.rol === 'hijo');
     const deHoy = {};
     [...asignaciones.filter(a => a.fecha === fecha), ...salen].forEach(a => {
       deHoy[a.personaId] = (deHoy[a.personaId] || 0) + esfuerzo(a.tareaId);
@@ -269,7 +242,7 @@ const Datos = (() => {
         if (deHoy(otro.id).length < 2 && otro.capacidad <= p.capacidad) continue;
         const a = deHoy(otro.id).find(x => {
           const t = d.tareas.find(t => t.id === x.tareaId);
-          return x.estado === 'pendiente' && !x.fija && !x.forzada && puede(p, t, d.descansos, fecha) &&
+          return x.estado === 'pendiente' && !x.fija && puede(p, t) &&
             !reciente(d.asignaciones, p.id, t.id, fecha) &&
             !(d.excusas || []).some(e =>
               e.tareaId === t.id && e.personaId === p.id && e.fecha === fecha);
@@ -284,13 +257,12 @@ const Datos = (() => {
   const repartirHoy = () => modificar(repartir);
   async function repartir(d) {
     const fecha = hoy();
-    sortearDescansos(d, fecha);
     d.asignaciones = d.asignaciones.filter(a => {
       if (a.fecha !== fecha || ['por_aprobar', 'aprobada', 'no_puedo'].includes(a.estado)) return true;
       const p = d.personas.find(x => x.id === a.personaId);
       const t = d.tareas.find(x => x.id === a.tareaId);
       if (a.especial) return p && t;
-      return p && t && puede(p, t, d.descansos, fecha, a.forzada ? 'rechazada' : a.estado);
+      return p && t && puede(p, t);
     });
     const nuevas = await repartirTareas({ ...d, fecha });
     nuevas.forEach(n => d.asignaciones.push(
@@ -312,9 +284,6 @@ const Datos = (() => {
     async personas() { return (await leer()).personas; },
     async tareas() { return (await leer()).tareas; },
     async asignaciones() { return (await leer()).asignaciones; },
-    async descansa(personaId, fecha = hoy()) {
-      return (await leer()).descansos.some(x => x.personaId === personaId && x.fecha === fecha);
-    },
     async deshacerAprobacion(id) {
       await modificar(d => {
         const a = d.asignaciones.find(x => x.id === id);
@@ -327,7 +296,7 @@ const Datos = (() => {
           .map(x => x.fecha).sort().pop() || null;
       });
     },
-    // Los papás dan una tarea (de la lista o nueva) a un hijo, aunque descanse.
+    // Los papás dan una tarea (de la lista o nueva) a un hijo.
     async darTarea(personaId, tareaId, nombre, esfuerzo) {
       const idTarea = tareaId || nuevoId(), idAsignacion = nuevoId();
       await modificar(async d => {
@@ -426,7 +395,6 @@ const Datos = (() => {
       await modificar(async d => {
         d[tipo] = d[tipo].filter(x => x.id !== id);
         d.asignaciones = d.asignaciones.filter(a => a[clave] !== id);
-        if (tipo === 'personas') d.descansos = d.descansos.filter(x => x.personaId !== id);
         await repartir(d);
       });
     }

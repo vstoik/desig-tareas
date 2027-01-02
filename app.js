@@ -233,22 +233,16 @@ async function elegirHijo() {
   alTocar('.grande', id => { entrando = true; return ir(() => misTareas(id)); });
 }
 
-function listaDeHoy(personaId, { tareas, asignaciones, descansos }) {
-  const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
-  const urgente = asignaciones.some(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-    (a.forzada || a.especial));
-  const aviso = !descansa ? '' : urgente ? '<h2>Hoy descansabas, pero hay algo para vos.</h2>'
-    : '<h2>😴 Hoy descansás. ¡Disfrutalo!</h2>';
+function listaDeHoy(personaId, { tareas, asignaciones }) {
   const mias = asignaciones
-    .filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-      (!descansa || a.forzada || a.especial || ['rechazada', 'no_puedo'].includes(a.estado)))
+    .filter(a => a.personaId === personaId && a.fecha === Datos.hoy())
     .map(a => ({ ...a, tarea: tareas.find(t => t.id === a.tareaId) }))
     .sort((a, b) => orden[a.tarea.prioridad] - orden[b.tarea.prioridad]);
-  if (!mias.length) return aviso || '<p>Hoy no tenés tareas. 🎉</p>';
+  if (!mias.length) return '<p>Hoy no tenés tareas. 🎉</p>';
   const listas = mias.filter(a => a.estado === 'aprobada').length;
   const avance = `<p>${listas} de ${mias.length} listas</p>
     <div class="avance" aria-hidden="true"><i style="width:${listas / mias.length * 100}%"></i></div>`;
-  return aviso + avance + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
+  return avance + mias.map(a => `<article class="tarjeta ${a.tarea.prioridad}">
     <h3>${esc(a.tarea.nombre)}</h3>
     <p><span class="chip">Prioridad ${a.tarea.prioridad}</span> ${nombreEstado[a.estado]}</p>
     ${['pendiente', 'rechazada'].includes(a.estado)
@@ -295,13 +289,12 @@ async function misTareas(personaId) {
   }
   const datos = await Datos.repartirHoy();
   if (historial[historial.length - 1] !== pantalla) return; // ya se fue
-  const { personas, tareas, asignaciones, descansos } = datos;
+  const { personas, tareas, asignaciones } = datos;
   const yo = personas.find(h => h.id === personaId);
 
   // Sortea todo lo de hoy que ve en su lista, esté o no hecho (menos lo que avisó que no puede).
-  const descansa = descansos.some(x => x.personaId === personaId && x.fecha === Datos.hoy());
   const nuevas = asignaciones.filter(a => a.personaId === personaId && a.fecha === Datos.hoy() &&
-    a.estado !== 'no_puedo' && (!descansa || a.forzada || a.especial || a.estado === 'rechazada'));
+    a.estado !== 'no_puedo');
   if (entrando && !sorteando && nuevas.length) {
     sorteando = true;
     try {
@@ -394,16 +387,14 @@ async function verHoy({ personas, tareas, asignaciones }, caja) {
   const tarjetas = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
     const lineas = deHoy.filter(a => a.personaId === p.id).map(a =>
       `<p>${esc(tarea(a).nombre)}: ${nombreEstado[a.estado]} ${a.estado === 'aprobada' ? hora(a) : ''}</p>`).join('');
-    const vacio = !p.presente ? 'No está en casa'
-      : await Datos.descansa(p.id) ? '😴 Descansa' : 'Sin tareas';
+    const vacio = !p.presente ? 'No está en casa' : 'Sin tareas';
     return `<article class="tarjeta"><h3>${esc(p.apodo)}</h3>${lineas || `<p>${vacio}</p>`}</article>`;
   }));
   const sinAsignar = deHoy.filter(a => !a.personaId);
   const lineasMensaje = await Promise.all(personas.filter(p => p.rol === 'hijo').map(async p => {
     const suyas = deHoy.filter(a => a.personaId === p.id).map(a => tarea(a).nombre);
     const texto = !p.presente ? '🏃 No está en casa'
-      : suyas.length ? suyas.join(', ')
-      : await Datos.descansa(p.id) ? '😴 Hoy descansa' : '🎉 Sin tareas';
+      : suyas.length ? suyas.join(', ') : '🎉 Sin tareas';
     return `*${p.apodo}:* ${texto}`;
   }));
   const fechaLarga = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -496,8 +487,7 @@ async function verResumen({ personas, tareas, asignaciones }, caja) {
       .map(async ([titulo, fecha]) => {
         const lineas = suyas.filter(a => a.fecha === fecha).map(a =>
           `<p>${esc(tareas.find(t => t.id === a.tareaId).nombre)}: ${nombreEstado[a.estado]}</p>`);
-        const vacio = await Datos.descansa(p.id, fecha) ? '😴 Descanso' : 'Sin tareas';
-        return `<p><strong>${titulo}</strong></p>${lineas.join('') || `<p>${vacio}</p>`}`;
+        return `<p><strong>${titulo}</strong></p>${lineas.join('') || '<p>Sin tareas</p>'}`;
       }));
     const semana = suyas.filter(a => a.fecha >= desde && a.fecha <= hoy);
     const hechas = semana.filter(a => a.estado === 'aprobada');
